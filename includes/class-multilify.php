@@ -3334,6 +3334,12 @@ class Multilify {
 
 		$post_id = is_singular() ? get_queried_object_id() : null;
 
+		// The first page of a static posts page is a page with translations of
+		// its own, and the switcher already links them; the alternates follow.
+		if ( ! $post_id && is_home() && ! is_front_page() && ! is_paged() ) {
+			$post_id = (int) get_option( 'page_for_posts' ) ? (int) get_option( 'page_for_posts' ) : null;
+		}
+
 		// Only an entry and the language homes have a counterpart in every
 		// language. An archive or a second page of posts has none the plugin
 		// can address, and declaring the homes as its alternates told search
