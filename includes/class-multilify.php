@@ -262,12 +262,24 @@ class Multilify {
 	 *
 	 * On a subdirectory install the request path carries the install directory
 	 * (e.g. /blog/tr/post/), so that prefix is removed before the first segment
-	 * is treated as a language code.
+	 * is treated as a language code. Under PATHINFO permalinks the address
+	 * starts with /index.php/, which is removed the same way: otherwise
+	 * /index.php/tr/entry/ read index.php as its language and answered 404.
+	 *
+	 * While resolve_translated_request() has the address rewritten for rule
+	 * matching, the address the visitor asked for is read instead, because a
+	 * rewritten address can lose the language prefix.
 	 *
 	 * @return array List of path segments.
 	 */
 	private function get_request_path_segments() {
-		$request_uri = isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
+		$request_uri = isset( $_SERVER['REQUEST_URI'] ) ? $_SERVER['REQUEST_URI'] : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Sanitized below, once the source is chosen.
+
+		if ( null !== $this->original_request && isset( $this->original_request['REQUEST_URI'] ) ) {
+			$request_uri = $this->original_request['REQUEST_URI'];
+		}
+
+		$request_uri = esc_url_raw( wp_unslash( $request_uri ) );
 		$url_path    = (string) wp_parse_url( $request_uri, PHP_URL_PATH );
 
 		// Drop the subdirectory WordPress is installed in, when there is one.
@@ -284,7 +296,13 @@ class Multilify {
 			}
 		}
 
-		return explode( '/', trim( $url_path, '/' ) );
+		$segments = explode( '/', trim( $url_path, '/' ) );
+
+		if ( 'index.php' === $segments[0] && count( $segments ) > 1 ) {
+			array_shift( $segments );
+		}
+
+		return $segments;
 	}
 
 	/**
@@ -1550,6 +1568,12 @@ class Multilify {
 			return $continue;
 		}
 
+		// The filter also fires on admin screens, where the list tables paid
+		// two slug lookups for the address wp-admin/edit.php on every load.
+		if ( is_admin() ) {
+			return $continue;
+		}
+
 		$segments = $this->get_request_path_segments();
 
 		list( $prefixed, $lang ) = $this->request_language();
@@ -1558,30 +1582,44 @@ class Multilify {
 			array_shift( $segments );
 		}
 
+		// A rewrite endpoint (an account page's /orders/5/) is set aside while
+		// the entry's own path is mapped. Under a prefix it has no rule, so it
+		// is put back on the request filter; without one it goes back on the
+		// address below, where core's own endpoint rules read it.
+		$endpoint = $this->split_endpoint_tail( $lang, $segments );
+
+		if ( $endpoint ) {
+			$segments = $endpoint['segments'];
+		}
+
+		$path = '';
+
 		// Only a nested path needs this; a single segment is resolved later on
 		// the request filter, and rewriting it here would fight the canonical
-		// redirect and loop.
-		if ( count( $segments ) < 2 ) {
-			return $continue;
+		// redirect and loop. Archives, feeds and the REST API are WordPress' own
+		// addresses: every segment of one cost a postmeta lookup on each
+		// request, a REST call from the block editor included, and none of them
+		// can be an entry.
+		if ( count( $segments ) > 1 && ! $this->is_core_route_segment( $segments[0] ) ) {
+			$requested = implode( '/', array_map( 'sanitize_title', $segments ) );
+			$path      = $this->translate_request_path( $lang, $requested, $prefixed );
 		}
 
-		// Archives, feeds and the REST API are WordPress' own addresses. Every
-		// segment of one cost a postmeta lookup on each request, a REST call
-		// from the block editor included, and none of them can be an entry.
-		if ( $this->is_core_route_segment( $segments[0] ) ) {
-			return $continue;
+		if ( '' === $path && $endpoint && $prefixed ) {
+			$path = trim( $lang . '/' . implode( '/', $segments ), '/' );
 		}
-
-		$requested = implode( '/', array_map( 'sanitize_title', $segments ) );
-		$path      = $this->translate_request_path( $lang, $requested, $prefixed );
 
 		if ( '' === $path ) {
 			return $continue;
 		}
 
-		// Rewrite what core is about to match, keeping the language prefix.
-		// PATH_INFO takes precedence over REQUEST_URI, so both have to move.
-		$translated = ( $prefixed ? '/' . $lang : '' ) . '/' . $path . '/';
+		if ( $endpoint && ! $prefixed ) {
+			$path .= '/' . $endpoint['name'] . ( '' !== $endpoint['value'] ? '/' . $endpoint['value'] : '' );
+		}
+
+		// Rewrite what core is about to match. PATH_INFO takes precedence over
+		// REQUEST_URI, so both have to move.
+		$translated = '/' . $path . '/';
 
 		// On a subdirectory install core strips the directory from the front
 		// of REQUEST_URI by pattern, so a path handed over without it loses
@@ -1695,38 +1733,71 @@ class Multilify {
 	/**
 	 * Work out the real path a translated request should be matched against.
 	 *
+	 * A page keeps the language prefix and is matched by the plugin's own
+	 * rules. Any other hierarchical type is handed over at its own default
+	 * address, /guides/parent/child/, because only pages are validated while
+	 * rules are matched and the prefixed catch-all rule turned every child of
+	 * such a type into a 404. The language is still read from the address the
+	 * visitor asked for.
+	 *
 	 * @param string $lang      Language the path is written in.
 	 * @param string $requested Requested path, without surrounding slashes.
 	 * @param bool   $prefixed  Whether the address carried a language prefix.
-	 * @return string Path to match instead, or an empty string to leave the request alone.
+	 * @return string Path to match instead, without surrounding slashes, or an empty string to leave the request alone.
 	 */
 	private function translate_request_path( $lang, $requested, $prefixed ) {
+		global $wp_rewrite;
+
 		foreach ( $this->request_path_readings( $requested ) as $reading ) {
 			list( $head, $tail ) = $reading;
 
-			$resolved = $this->resolve_translated_path( $lang, $head );
+			$resolved  = $this->resolve_translated_path( $lang, $head );
+			$unchanged = $resolved['path'] === $head;
 
-			if ( '' === $resolved['path'] || $resolved['path'] === $head ) {
+			// An unprefixed path nothing maps is core's own address.
+			if ( '' === $resolved['path'] || ( $unchanged && ! $prefixed ) ) {
 				continue;
 			}
 
 			if ( $resolved['entry'] ) {
-				if ( ! is_post_type_hierarchical( $resolved['entry']->post_type ) ) {
+				$post_type = $resolved['entry']->post_type;
+
+				if ( ! is_post_type_hierarchical( $post_type ) ) {
 					continue;
 				}
-			} elseif ( ! $this->path_names_a_page( $resolved['path'] ) ) {
+			} else {
 				// Only ancestors were mapped back, so the result is a guess until
 				// a real page answers to it.
+				$post_type = $this->path_names_a_page( $resolved['path'] );
+
+				if ( '' === $post_type ) {
+					continue;
+				}
+			}
+
+			// A page at its own path is matched by the prefixed page rule as it
+			// stands. Any other type is not: a guide with no translated segment
+			// at all, /tr/guide/child/, was a 404 under the prefix.
+			if ( $unchanged && 'page' === $post_type ) {
 				continue;
 			}
 
 			// Without a prefix the address belongs to the default language, so an
 			// entry that answers to it under its own name keeps it.
-			if ( ! $prefixed && $this->slug_belongs_to_an_entry( $resolved['slug'] ) ) {
+			$own_id = $resolved['entry'] ? (int) $resolved['entry']->ID : 0;
+
+			if ( ! $prefixed && $this->slug_belongs_to_an_entry( $resolved['slug'], $own_id ) ) {
 				continue;
 			}
 
-			return $resolved['path'] . ( '' !== $tail ? '/' . $tail : '' );
+			$path      = $resolved['path'] . ( '' !== $tail ? '/' . $tail : '' );
+			$permalink = 'page' !== $post_type && $wp_rewrite instanceof WP_Rewrite ? $wp_rewrite->get_extra_permastruct( $post_type ) : false;
+
+			if ( $permalink ) {
+				return trim( str_replace( '%' . $post_type . '%', $path, $permalink ), '/' );
+			}
+
+			return ( $prefixed ? $lang . '/' : '' ) . $path;
 		}
 
 		return '';
@@ -1767,19 +1838,21 @@ class Multilify {
 	 * @return array Query variables with translated slugs resolved.
 	 */
 	public function filter_request( $query_vars ) {
-		if ( ! isset( $query_vars['name'] ) && ! isset( $query_vars['pagename'] ) ) {
-			return $this->route_language_front_page( $query_vars );
-		}
-
 		// The address decides the language, never the lang query variable:
 		// that one is public, so ?lang=de on a Turkish address arrived here and
-		// looked the Turkish slug up in German, which was a 404.
+		// looked the Turkish slug up in German, which was a 404, and /tr/?lang=
+		// listed the latest posts where the static front page belonged.
 		list( $prefixed, $lang ) = $this->request_language();
 
 		if ( $prefixed ) {
 			$query_vars['lang'] = $lang;
+			$query_vars         = $this->add_endpoint_query_var( $query_vars, $lang );
 		} else {
 			unset( $query_vars['lang'] );
+		}
+
+		if ( ! isset( $query_vars['name'] ) && ! isset( $query_vars['pagename'] ) ) {
+			return $this->route_language_front_page( $query_vars );
 		}
 
 		$path = isset( $query_vars['name'] ) ? $query_vars['name'] : $query_vars['pagename'];
@@ -1797,9 +1870,32 @@ class Multilify {
 		}
 
 		// /tr/wp-json/ and /tr/2026/ match the flat rule as an entry called
-		// wp-json or 2026. Neither can be one, so the lookups are skipped.
+		// wp-json or 2026. Neither can be one, so the translated lookups are
+		// skipped, but an untranslated page that really carries such a name,
+		// /tr/category/, still answers.
 		if ( $prefixed && $this->is_core_route_segment( strtok( $path, '/' ) ) ) {
-			return $query_vars;
+			return isset( $query_vars['name'] ) ? $this->route_untranslated_entry( $query_vars, $path ) : $query_vars;
+		}
+
+		// Without verbose page rules core never checks a page path while
+		// matching, so the catch-all rule wins over the /{lang}/entry/N/ rules
+		// and page 2 of an entry arrived as a child page called 2, which then
+		// redirected to an unrelated page. A real page at the whole path wins.
+		if ( isset( $query_vars['pagename'] ) && empty( $query_vars['page'] ) && preg_match( '#^(.+)/([0-9]+)$#', $path, $numbered ) ) {
+			$literal = $this->resolve_translated_path( $lang, $path );
+
+			if ( ! $literal['entry'] && '' === $this->path_names_a_page( $literal['path'] ) ) {
+				$path               = $numbered[1];
+				$query_vars['page'] = $numbered[2];
+
+				// A flat entry goes through name, as its own rule would send it.
+				if ( false === strpos( $path, '/' ) ) {
+					$query_vars['name'] = $path;
+					unset( $query_vars['pagename'] );
+				} else {
+					$query_vars['pagename'] = $path;
+				}
+			}
 		}
 
 		$resolved = $this->resolve_translated_path( $lang, $path );
@@ -1807,9 +1903,11 @@ class Multilify {
 
 		if ( ! $entry ) {
 			// A partially translated tree keeps an untranslated entry under
-			// translated ancestors, so only the ancestors are mapped back.
-			if ( isset( $query_vars['pagename'] ) && $resolved['path'] !== $path ) {
-				$query_vars['pagename'] = $resolved['path'];
+			// translated ancestors, so only the ancestors are mapped back. A
+			// posts page nested under a parent lands here too, and its list
+			// pages redirected to the first one without the page to paged swap.
+			if ( isset( $query_vars['pagename'] ) ) {
+				$query_vars = $this->aim_at_hierarchical_entry( $query_vars, 'page', $resolved['path'] );
 			}
 
 			// The flat rule asks for a post by this name, so an untranslated
@@ -1823,18 +1921,12 @@ class Multilify {
 		}
 
 		// An entry that answers to this address under its own name keeps it.
-		if ( ! $prefixed && $this->slug_belongs_to_an_entry( $resolved['slug'] ) ) {
+		if ( ! $prefixed && $this->slug_belongs_to_an_entry( $resolved['slug'], (int) $entry->ID ) ) {
 			return $query_vars;
 		}
 
 		if ( is_post_type_hierarchical( $entry->post_type ) ) {
-			$query_vars['pagename'] = $resolved['path'];
-			unset( $query_vars['name'] );
-
-			// A non-page hierarchical type needs its own query var to resolve.
-			if ( 'page' !== $entry->post_type ) {
-				$query_vars['post_type'] = $entry->post_type;
-			}
+			$query_vars = $this->aim_at_hierarchical_entry( $query_vars, $entry->post_type, $resolved['path'] );
 		} else {
 			$query_vars['name'] = $entry->post_name;
 			unset( $query_vars['pagename'] );
@@ -1981,13 +2073,10 @@ class Multilify {
 			}
 
 			if ( is_post_type_hierarchical( $type ) ) {
-				$query_vars['pagename'] = $path;
-				unset( $query_vars['name'] );
+				return $this->aim_at_hierarchical_entry( $query_vars, $type, $path );
 			}
 
-			if ( 'page' !== $type ) {
-				$query_vars['post_type'] = $type;
-			}
+			$query_vars['post_type'] = $type;
 
 			return $query_vars;
 		}
@@ -2016,11 +2105,27 @@ class Multilify {
 			'slug'  => $slug,
 		);
 
-		if ( '' === $slug ) {
+		// Every segment costs a lookup, so one request with a thousand segments
+		// ran a thousand queries. The plugin never prints a path deeper than an
+		// entry under twenty ancestors (build_translated_path_for()), so a
+		// longer one is not a translated path.
+		if ( '' === $slug || count( $segments ) > 21 ) {
 			return $resolved;
 		}
 
 		$entry = $this->lookup_translated_slug( $lang, $slug );
+
+		// A language with no slug of its own for an entry links it by the
+		// default language's public slug, so that address has to answer too,
+		// unless another entry carries that slug as its own name: that entry
+		// keeps /tr/name/ as it keeps /name/.
+		if ( ! $entry && $lang !== $this->get_default_language() ) {
+			$entry = $this->lookup_translated_slug( $this->get_default_language(), $slug );
+
+			if ( $entry && ( '' !== $this->get_translation( $entry->ID, 'slug', $lang ) || $this->slug_belongs_to_an_entry( $slug, (int) $entry->ID ) ) ) {
+				$entry = null;
+			}
+		}
 
 		if ( $entry ) {
 			$real_path = is_post_type_hierarchical( $entry->post_type )
@@ -2076,14 +2181,17 @@ class Multilify {
 	}
 
 	/**
-	 * Whether a real hierarchical entry lives at this path.
+	 * Find which hierarchical type has a real entry at this path.
 	 *
 	 * @param string $path Path without surrounding slashes.
-	 * @return bool
+	 * @return string Post type of the entry, or an empty string when none lives there.
 	 */
 	private function path_names_a_page( $path ) {
-		if ( '' === $path ) {
-			return false;
+		// Deeper than resolve_translated_path() looks up, so not an entry the
+		// plugin prints; this also keeps a thousand-segment request from
+		// reaching get_page_by_path() once per hierarchical type.
+		if ( '' === $path || substr_count( $path, '/' ) > 20 ) {
+			return '';
 		}
 
 		foreach ( $this->get_translatable_post_types() as $post_type ) {
@@ -2092,40 +2200,51 @@ class Multilify {
 			}
 
 			if ( get_page_by_path( $path, OBJECT, $post_type ) instanceof WP_Post ) {
-				return true;
+				return $post_type;
 			}
 		}
 
-		return false;
+		return '';
 	}
 
 	/**
 	 * Whether a published entry already answers to this slug under its own name.
 	 *
-	 * Only consulted for an address with no language prefix, so an entry never
-	 * loses its own URL to another entry's translated slug.
+	 * Consulted for an address with no language prefix, and for the default
+	 * slug a prefixed address falls back to, so an entry never loses its own
+	 * URL to another entry's translated slug.
 	 *
-	 * @param string $slug Slug taken from the request.
+	 * Only types with an address of their own count: a navigation menu or a
+	 * reusable block named like a default-language slug turned that slug into
+	 * a 404. The entry the address resolved to never counts against itself,
+	 * or a child page whose default slug is its own name had no address.
+	 *
+	 * @param string $slug       Slug taken from the request.
+	 * @param int    $exclude_id Entry the address resolved to, or 0.
 	 * @return bool
 	 */
-	private function slug_belongs_to_an_entry( $slug ) {
+	private function slug_belongs_to_an_entry( $slug, $exclude_id = 0 ) {
 		global $wpdb;
 
 		if ( '' === $slug ) {
 			return false;
 		}
 
-		$cache_key = $this->cache_key( 'own_slug_' . md5( $slug ) );
-		$cached    = wp_cache_get( $cache_key, 'multilify' );
+		$post_types = array_values( get_post_types( array( 'public' => true ) ) );
+		$cache_key  = $this->cache_key( 'own_slug_' . md5( $slug . '|' . (int) $exclude_id . '|' . implode( ',', $post_types ) ) );
+		$cached     = wp_cache_get( $cache_key, 'multilify' );
 
 		if ( false === $cached ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$type_placeholders = implode( ', ', array_fill( 0, count( $post_types ), '%s' ) );
+
+			// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- One %s per public post type, built above, and their values passed as one array.
 			$cached = (int) $wpdb->get_var(
 				$wpdb->prepare(
-					"SELECT COUNT(1) FROM {$wpdb->posts} WHERE post_name = %s AND post_status = 'publish' LIMIT 1",
-					$slug
+					"SELECT COUNT(1) FROM {$wpdb->posts} WHERE post_name = %s AND post_status = 'publish' AND ID <> %d AND post_type IN ( {$type_placeholders} ) LIMIT 1",
+					array_merge( array( $slug, (int) $exclude_id ), $post_types )
 				)
 			);
+			// phpcs:enable
 
 			// Any visitor can mint a miss, so a miss is kept for minutes, not an hour.
 			wp_cache_set( $cache_key, $cached, 'multilify', $cached > 0 ? HOUR_IN_SECONDS : 5 * MINUTE_IN_SECONDS );
@@ -2183,10 +2302,205 @@ class Multilify {
 	}
 
 	/**
+	 * Aim the query variables at a hierarchical entry by its real path.
+	 *
+	 * A page goes through pagename. Any other hierarchical type is asked for
+	 * the way core's own rule for that type asks for it, by name and its own
+	 * query variable: through pagename it was treated as a page.
+	 *
+	 * The posts page lists entries, so /{lang}/posts-page/page/2/ is page 2 of
+	 * the list, as on core's own posts page, and not the second part of a
+	 * page. Read as a part, it redirected back to the first page.
+	 *
+	 * @param array  $query_vars Query variables for the current request.
+	 * @param string $post_type  Post type of the entry.
+	 * @param string $path       Real path of the entry, without surrounding slashes.
+	 * @return array Query variables aimed at the entry.
+	 */
+	private function aim_at_hierarchical_entry( $query_vars, $post_type, $path ) {
+		if ( 'page' === $post_type ) {
+			$query_vars['pagename'] = $path;
+			unset( $query_vars['name'] );
+
+			$posts_page = 'page' === get_option( 'show_on_front' ) ? (int) get_option( 'page_for_posts' ) : 0;
+
+			if ( ! empty( $query_vars['page'] ) && $posts_page && get_page_uri( $posts_page ) === $path ) {
+				$segments        = $this->get_request_path_segments();
+				$pagination_base = $GLOBALS['wp_rewrite'] instanceof WP_Rewrite ? $GLOBALS['wp_rewrite']->pagination_base : 'page';
+
+				if ( count( $segments ) > 2 && $pagination_base === $segments[ count( $segments ) - 2 ] ) {
+					$query_vars['paged'] = $query_vars['page'];
+					unset( $query_vars['page'] );
+				}
+			}
+
+			return $query_vars;
+		}
+
+		$query_vars['post_type'] = $post_type;
+		$query_vars['name']      = $path;
+		unset( $query_vars['pagename'] );
+
+		$post_type_object = get_post_type_object( $post_type );
+
+		if ( $post_type_object && $post_type_object->query_var ) {
+			$query_vars[ $post_type_object->query_var ] = $path;
+		}
+
+		return $query_vars;
+	}
+
+	/**
+	 * Find a rewrite endpoint at the end of a request path.
+	 *
+	 * Endpoints such as an account page's /orders/5/ are registered for the
+	 * unprefixed addresses only, so under a prefix the entry has to be
+	 * resolved without them and the endpoint added back afterward. A
+	 * translated path carries them too, and core cannot read one before the
+	 * path is mapped back.
+	 *
+	 * An entry at the whole path keeps it: a page whose Turkish slug is
+	 * orders was answered by its parent with an empty endpoint. The endpoint
+	 * must also be registered for the kind of entry before it, or a posts-only
+	 * endpoint answered on pages, which the default language refuses.
+	 *
+	 * @param string $lang     Language the path is written in.
+	 * @param array  $segments Path segments after the language prefix.
+	 * @return array|null The segments before the endpoint, its name, query variable and value, or null when the path carries none.
+	 */
+	private function split_endpoint_tail( $lang, $segments ) {
+		global $wp_rewrite;
+
+		$segments = array_values( array_filter( $segments, 'strlen' ) );
+
+		if ( ! $wp_rewrite instanceof WP_Rewrite || empty( $wp_rewrite->endpoints ) || ! array_intersect( $segments, wp_list_pluck( $wp_rewrite->endpoints, 1 ) ) ) {
+			return null;
+		}
+
+		if ( '' !== $this->request_path_post_type( $lang, implode( '/', $segments ) ) ) {
+			return null;
+		}
+
+		// /tr/search/orders/ is a search, not an endpoint of an entry.
+		$core_route = $this->is_core_route_segment( $segments[0] );
+
+		foreach ( $segments as $index => $segment ) {
+			if ( $index > 0 && $core_route ) {
+				return null;
+			}
+
+			foreach ( $wp_rewrite->endpoints as $endpoint ) {
+				list( $places, $name, $query_var ) = $endpoint;
+
+				if ( $name !== $segment || ! $query_var ) {
+					continue;
+				}
+
+				// The masks core gives a page and a post type's own permastruct.
+				$mask      = EP_ROOT;
+				$post_type = 0 === $index ? '' : $this->request_path_post_type( $lang, implode( '/', array_slice( $segments, 0, $index ) ) );
+
+				if ( 'page' === $post_type ) {
+					$mask = EP_PAGES;
+				} elseif ( '' !== $post_type ) {
+					$object = get_post_type_object( $post_type );
+					$mask   = $object && is_array( $object->rewrite ) && isset( $object->rewrite['ep_mask'] ) ? (int) $object->rewrite['ep_mask'] : EP_PERMALINK;
+				} elseif ( 0 !== $index ) {
+					$mask = 0;
+				}
+
+				if ( ! ( $places & $mask ) ) {
+					continue;
+				}
+
+				return array(
+					'segments'  => array_slice( $segments, 0, $index ),
+					'name'      => $name,
+					'query_var' => $query_var,
+					'value'     => implode( '/', array_slice( $segments, $index + 1 ) ),
+				);
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Put a rewrite endpoint set aside by resolve_translated_request() back.
+	 *
+	 * @param array  $query_vars Query variables for the current request.
+	 * @param string $lang       Language of the request.
+	 * @return array Query variables with the endpoint's variable when the address carries one.
+	 */
+	private function add_endpoint_query_var( $query_vars, $lang ) {
+		$segments = $this->get_request_path_segments();
+
+		array_shift( $segments );
+
+		$endpoint = $this->split_endpoint_tail( $lang, $segments );
+
+		if ( $endpoint && ! isset( $query_vars[ $endpoint['query_var'] ] ) ) {
+			$query_vars[ $endpoint['query_var'] ] = $endpoint['value'];
+		}
+
+		return $query_vars;
+	}
+
+	/**
+	 * Find the post type of the entry a request path names in a language.
+	 *
+	 * @param string $lang Language the path is written in.
+	 * @param string $path Path without surrounding slashes.
+	 * @return string Post type of the entry, or an empty string when none lives there.
+	 */
+	private function request_path_post_type( $lang, $path ) {
+		if ( '' === $path ) {
+			return '';
+		}
+
+		$resolved = $this->resolve_translated_path( $lang, $path );
+
+		// The last segment finds a translated entry wherever it sits, so the
+		// entry only lives here when what comes before it maps to its parent.
+		// Otherwise /tr/book/orders/ read as the page translated as orders.
+		if ( $resolved['entry'] ) {
+			$parent      = false !== strrpos( $path, '/' ) ? substr( $path, 0, strrpos( $path, '/' ) ) : '';
+			$real_parent = false !== strrpos( $resolved['path'], '/' ) ? substr( $resolved['path'], 0, strrpos( $resolved['path'], '/' ) ) : '';
+			$mapped      = '' !== $parent ? $this->resolve_translated_path( $lang, $parent ) : array( 'path' => '' );
+
+			return $mapped['path'] === $real_parent ? $resolved['entry']->post_type : '';
+		}
+
+		$post_type = $this->path_names_a_page( $resolved['path'] );
+
+		if ( '' !== $post_type || false !== strpos( $resolved['path'], '/' ) ) {
+			return $post_type;
+		}
+
+		// A flat entry with no translated slug, a post under its own name.
+		foreach ( $this->get_translatable_post_types() as $type ) {
+			if ( is_post_type_hierarchical( $type ) ) {
+				continue;
+			}
+
+			$entry = get_page_by_path( $resolved['path'], OBJECT, $type );
+
+			if ( $entry instanceof WP_Post && in_array( $entry->post_status, array( 'publish', 'private' ), true ) ) {
+				return $type;
+			}
+		}
+
+		return '';
+	}
+
+	/**
 	 * Setup rewrite rules
 	 */
 	public function setup_rewrite_rules() {
-		$languages = $this->get_languages();
+		global $wp_rewrite;
+
+		$languages     = $this->get_languages();
+		$comments_base = $wp_rewrite instanceof WP_Rewrite && $wp_rewrite->comments_base ? preg_quote( $wp_rewrite->comments_base, '#' ) : 'comments';
 
 		// Rules from an earlier call, on another site of a network for one,
 		// would otherwise be written into this site's stored rules.
@@ -2218,6 +2532,21 @@ class Multilify {
 			add_rewrite_rule(
 				'^' . $lang_code . '/feed/?$',
 				'index.php?feed=feed&lang=' . $lang_code,
+				'top'
+			);
+
+			// The site's comment feed: /{lang}/comments/feed/ and its typed
+			// forms, as core routes them. Without these the entry feed rules
+			// below read comments as an entry's name and answered with an
+			// empty feed for an entry that does not exist.
+			add_rewrite_rule(
+				'^' . $lang_code . '/' . $comments_base . '/feed/(feed|rdf|rss|rss2|atom)/?$',
+				'index.php?feed=$matches[1]&withcomments=1&lang=' . $lang_code,
+				'top'
+			);
+			add_rewrite_rule(
+				'^' . $lang_code . '/' . $comments_base . '/(feed|rdf|rss|rss2|atom)/?$',
+				'index.php?feed=$matches[1]&withcomments=1&lang=' . $lang_code,
 				'top'
 			);
 
@@ -2534,9 +2863,8 @@ class Multilify {
 		$carried = array_diff( array_keys( (array) $query->query ), array( 'lang', 'paged', 'page', 'feed' ) );
 
 		if ( empty( $carried ) ) {
-			$query->is_home       = true;
-			$query->is_front_page = true;
-			$query->is_404        = false;
+			$query->is_home = true;
+			$query->is_404  = false;
 		}
 
 		return $query;
