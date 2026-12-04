@@ -108,6 +108,19 @@ class Multilify {
 		// Search forms post to the bare home, which searched the default language.
 		add_filter( 'get_search_form', array( $this, 'filter_search_form_action' ) );
 		add_filter( 'render_block_core/search', array( $this, 'filter_search_form_action' ) );
+		// Lists core builds without post meta made one query per link, because
+		// every link reads the entry's translated slug.
+		add_filter( 'wp_sitemaps_posts_query_args', array( $this, 'filter_sitemap_posts_query_args' ), 10, 2 );
+		add_filter( 'get_pages', array( $this, 'filter_pages' ) );
+		// The Page List block prints post_title without the_title.
+		add_filter( 'register_block_type_args', array( $this, 'filter_page_list_block_args' ), 10, 2 );
+		// Navigation blocks print the label and address stored in the default
+		// language, and the home links the bare home.
+		add_filter( 'render_block_core/navigation-link', array( $this, 'filter_navigation_link_block' ), 10, 2 );
+		add_filter( 'render_block_core/navigation-submenu', array( $this, 'filter_navigation_link_block' ), 10, 2 );
+		add_filter( 'render_block_core/home-link', array( $this, 'filter_home_link_block' ) );
+		add_filter( 'render_block_core/site-title', array( $this, 'filter_home_link_block' ) );
+		add_filter( 'render_block_core/site-logo', array( $this, 'filter_home_link_block' ) );
 		add_filter( 'the_title', array( $this, 'filter_title' ), 10, 2 );
 		// Ahead of do_blocks, wpautop, wptexturize and the embeds, so a
 		// translation goes through the same pipeline as the post's own content.
@@ -2763,10 +2776,13 @@ class Multilify {
 		// Only a single entry has counterparts. Off one, get_the_ID() is
 		// whichever post the loop holds, so the template tag on a blog index
 		// or an archive linked every language to that post.
-		$current_post_id = is_singular() ? get_queried_object_id() : null;
+		// The first page of a static posts page is a page of its own in every
+		// language, and its switcher sent every language to its home.
+		$on_posts_page   = is_home() && ! is_front_page() && ! is_paged() && get_queried_object_id();
+		$current_post_id = is_singular() || $on_posts_page ? get_queried_object_id() : null;
 		// On an archive, a search or a 404 the active link goes to the language
 		// home, which is not this page, so it is marked current in the set only.
-		$links_this_page = is_singular() || ( is_front_page() && ! is_paged() );
+		$links_this_page = is_singular() || $on_posts_page || ( is_front_page() && ! is_paged() );
 
 		// The script that remembers the choice is needed only where there is
 		// a switcher to choose from. In the body, WordPress prints it in the footer.
@@ -2792,6 +2808,10 @@ class Multilify {
 					$lang_name = $lang_code;
 				}
 
+				// A language saved without a flag shows its name, or a flags-only
+				// switcher printed a link with nothing visible in it.
+				$show_label = $show_name || '' === $lang_flag;
+
 				// Build URL for this language; the default language has no prefix.
 				$url = $this->get_language_url( $lang_code, $current_post_id );
 				?>
@@ -2805,7 +2825,7 @@ class Multilify {
 						<?php if ( $show_flag && '' !== $lang_flag ) : ?>
 							<span class="flag" aria-hidden="true"><?php echo esc_html( $lang_flag ); ?></span>
 						<?php endif; ?>
-						<?php if ( $show_name ) : ?>
+						<?php if ( $show_label ) : ?>
 							<span class="name"><?php echo esc_html( $lang_name ); ?></span>
 						<?php else : ?>
 							<span class="screen-reader-text"><?php echo esc_html( $lang_name ); ?></span>
@@ -3573,7 +3593,7 @@ class Multilify {
 	 * Core searches post_title and post_content, so /tr/?s=liman found nothing
 	 * while an entry's Turkish title read "Ekimde liman". Entries whose title
 	 * or content in this language holds every search term are added to the
-	 * matches. Excluded terms (-word) are left to core.
+	 * matches, unless that text also holds an excluded term (-word).
 	 *
 	 * @param string   $search Search SQL WordPress built.
 	 * @param WP_Query $query  Query being run.
@@ -3607,66 +3627,287 @@ class Multilify {
 			return $search;
 		}
 
-		$lang = $this->get_current_language();
-		$ids  = null;
-
-		foreach ( $wanted as $term ) {
-			$matched = $this->entries_with_text( $lang, $term );
-			$ids     = null === $ids ? $matched : array_intersect( $ids, $matched );
-
-			if ( ! $ids ) {
-				return $search;
-			}
-		}
-
-		// Core's -word only reads the post's own text, so a translation that
-		// carries the excluded word has to be taken out here.
-		foreach ( $excluded as $term ) {
-			$ids = array_diff( $ids, $this->entries_with_text( $lang, $term ) );
-
-			if ( ! $ids ) {
-				return $search;
-			}
-		}
-
-		// Core wraps its clause as " AND ( ... ) ", so the IDs go in first and
-		// an OR inside the parentheses keeps every other condition intact.
+		// Core wraps its clause as " AND ( ... ) ", so the translated match goes
+		// in first and an OR inside the parentheses keeps every other condition
+		// intact.
 		$opening = strpos( $search, ' AND (' );
 
 		if ( false === $opening ) {
 			return $search;
 		}
 
-		$ids = implode( ',', array_slice( array_map( 'absint', $ids ), 0, 1000 ) );
+		$lang    = $this->get_current_language();
+		$clauses = array();
 
-		return substr_replace( $search, " AND ({$wpdb->posts}.ID IN ({$ids}) OR ", $opening, strlen( ' AND (' ) );
+		// Every word has to be in the translation. The match stays in SQL: a
+		// list of IDs had to be capped, and the cap dropped the newest matches.
+		foreach ( $wanted as $term ) {
+			$clauses[] = "{$wpdb->posts}.ID IN (" . $this->entries_with_text( $lang, $term ) . ')';
+		}
+
+		// Core's -word only reads the post's own text, so a translation that
+		// carries the excluded word has to be taken out here.
+		foreach ( $excluded as $term ) {
+			$clauses[] = "{$wpdb->posts}.ID NOT IN (" . $this->entries_with_text( $lang, $term ) . ')';
+		}
+
+		return substr_replace( $search, ' AND ((' . implode( ' AND ', $clauses ) . ') OR ', $opening, strlen( ' AND (' ) );
 	}
 
 	/**
-	 * Entries whose title or content in a language holds a word.
+	 * SQL selecting the entries whose title or content in a language holds a word.
+	 *
+	 * It is returned as a prepared subquery for the search clause rather than
+	 * run here, so a search matching thousands of entries never builds a list
+	 * of their IDs.
 	 *
 	 * @param string $lang Language to search.
 	 * @param string $term Word to look for.
-	 * @return array List of post IDs.
+	 * @return string Prepared SELECT of post IDs.
 	 */
 	private function entries_with_text( $lang, $term ) {
 		global $wpdb;
 
-		// A search answers once per request, so there is nothing to cache.
-		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery
-		// phpcs:disable WordPress.DB.DirectDatabaseQuery.NoCaching
-		$ids = $wpdb->get_col(
-			$wpdb->prepare(
-				"SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE meta_key IN ( %s, %s ) AND meta_value LIKE %s",
-				'_multilang_title_' . $lang,
-				'_multilang_content_' . $lang,
-				'%' . $wpdb->esc_like( $term ) . '%'
-			)
+		return $wpdb->prepare(
+			"SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key IN ( %s, %s ) AND meta_value LIKE %s",
+			'_multilang_title_' . $lang,
+			'_multilang_content_' . $lang,
+			'%' . $wpdb->esc_like( $term ) . '%'
 		);
-		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery
-		// phpcs:enable WordPress.DB.DirectDatabaseQuery.NoCaching
+	}
 
-		return array_map( 'intval', $ids );
+	/**
+	 * Load post meta with the entries of a core posts sitemap.
+	 *
+	 * Core builds that list without post meta, and every address in it reads
+	 * the entry's translated slug, so a sitemap of 2000 entries ran 2000 meta
+	 * queries.
+	 *
+	 * @param array  $args      WP_Query arguments of the sitemap.
+	 * @param string $post_type Post type the sitemap lists.
+	 * @return array Arguments that load the meta of a translated type.
+	 */
+	public function filter_sitemap_posts_query_args( $args, $post_type ) {
+		if ( in_array( $post_type, $this->get_translatable_post_types(), true ) ) {
+			$args['update_post_meta_cache'] = true;
+		}
+
+		return $args;
+	}
+
+	/**
+	 * Load the meta of listed pages at once.
+	 *
+	 * WordPress loads the pages of get_pages() without their meta, so every
+	 * link in a page list or the Page List block ran a query for its
+	 * translated slug.
+	 *
+	 * @param array $pages Pages get_pages() found.
+	 * @return array The same pages.
+	 */
+	public function filter_pages( $pages ) {
+		if ( ! is_admin() && is_array( $pages ) && $pages ) {
+			update_postmeta_cache( wp_list_pluck( $pages, 'ID' ) );
+		}
+
+		return $pages;
+	}
+
+	/**
+	 * Title the pages of the Page List block in the language being viewed.
+	 *
+	 * The block prints post_title itself, without the_title, so it listed
+	 * the default titles under a prefix. This runs only while the block
+	 * renders, so other readers of get_pages() keep the stored titles and
+	 * cannot save a translation over them. The pages are copied before
+	 * their titles change, so the cached posts keep their own.
+	 *
+	 * @param array $pages Pages get_pages() found.
+	 * @return array The same pages, titled in the language being viewed.
+	 */
+	public function translate_page_titles( $pages ) {
+		if ( is_admin() || ! is_array( $pages ) || ! $pages ) {
+			return $pages;
+		}
+
+		$lang = $this->get_current_language();
+
+		if ( '' === $lang || $lang === $this->get_default_language() ) {
+			return $pages;
+		}
+
+		foreach ( $pages as $index => $page ) {
+			$title = $this->get_translation( $page->ID, 'title', $lang );
+
+			if ( '' !== $title ) {
+				$pages[ $index ]             = clone $page;
+				$pages[ $index ]->post_title = $title;
+			}
+		}
+
+		return $pages;
+	}
+
+	/**
+	 * Wrap the Page List block's renderer so its pages carry translated titles.
+	 *
+	 * The block reads get_pages() inside its own renderer, and as part of a
+	 * Navigation block it renders without the pre_render_block filter, so the
+	 * renderer itself is the one place that marks the block's own call.
+	 *
+	 * @param array  $args       Arguments the block type registers with.
+	 * @param string $block_type Name of the block type.
+	 * @return array The arguments, with the Page List renderer wrapped.
+	 */
+	public function filter_page_list_block_args( $args, $block_type ) {
+		if ( 'core/page-list' !== $block_type || empty( $args['render_callback'] ) || ! is_callable( $args['render_callback'] ) ) {
+			return $args;
+		}
+
+		$render                  = $args['render_callback'];
+		$args['render_callback'] = function ( $attributes, $content, $block ) use ( $render ) {
+			add_filter( 'get_pages', array( $this, 'translate_page_titles' ), 11 );
+
+			try {
+				return call_user_func( $render, $attributes, $content, $block );
+			} finally {
+				remove_filter( 'get_pages', array( $this, 'translate_page_titles' ), 11 );
+			}
+		};
+
+		return $args;
+	}
+
+	/**
+	 * Point a Navigation Link or Submenu that names an entry at its translation.
+	 *
+	 * Both blocks print the label and the address stored when the item was
+	 * added, which are the default language's, so a Turkish page linked its
+	 * menu to the English pages. A label someone typed differs from the
+	 * entry's own title and is kept.
+	 *
+	 * @param string $block_content Markup the block rendered.
+	 * @param array  $block         Parsed block, with its attributes.
+	 * @return string Markup linking to the entry in the language being viewed.
+	 */
+	public function filter_navigation_link_block( $block_content, $block ) {
+		$lang  = $this->get_current_language();
+		$attrs = isset( $block['attrs'] ) ? (array) $block['attrs'] : array();
+
+		if ( is_admin() || ! is_string( $block_content ) || '' === $lang || $lang === $this->get_default_language() || empty( $attrs['id'] ) ) {
+			return $block_content;
+		}
+
+		if ( isset( $attrs['kind'] ) && 'post-type' !== $attrs['kind'] ) {
+			return $block_content;
+		}
+
+		$post = get_post( (int) $attrs['id'] );
+
+		if ( ! $post instanceof WP_Post || ! in_array( $post->post_type, $this->get_translatable_post_types(), true ) ) {
+			return $block_content;
+		}
+
+		// A link saved without a kind names its target by type alone, and the
+		// id of a category link is a term ID, so a Turkish page sent its
+		// Uncategorized link to the post that shared that number.
+		if ( ! isset( $attrs['kind'] ) && ( ! isset( $attrs['type'] ) || $post->post_type !== $attrs['type'] ) ) {
+			return $block_content;
+		}
+
+		// The item's own link and label come before its submenu, which holds
+		// the links of other items.
+		$cut  = strpos( $block_content, '<ul' );
+		$head = false === $cut ? $block_content : substr( $block_content, 0, $cut );
+		$rest = false === $cut ? '' : substr( $block_content, $cut );
+		$href = 'href="' . esc_url( $this->carry_link_target( $this->get_language_url( $lang, $post->ID ), isset( $attrs['url'] ) ? $attrs['url'] : '' ) ) . '"';
+		$head = preg_replace_callback(
+			'/href="[^"]*"/',
+			function () use ( $href ) {
+				return $href;
+			},
+			$head,
+			1
+		);
+
+		$title = $this->get_translation( $post->ID, 'title', $lang );
+
+		// The block stores its label as HTML and the entry its title raw, so
+		// a page called Terms & Conditions kept its English label until both
+		// were compared decoded.
+		if ( '' === $title || ! isset( $attrs['label'] ) || wp_specialchars_decode( $attrs['label'], ENT_QUOTES ) !== wp_specialchars_decode( $post->post_title, ENT_QUOTES ) ) {
+			return $head . $rest;
+		}
+
+		$label = wp_kses_post( $attrs['label'] );
+		$at    = strpos( $head, '>' . $label . '<' );
+
+		if ( false !== $at ) {
+			$head = substr_replace( $head, '>' . wp_kses_post( $title ) . '<', $at, strlen( $label ) + 2 );
+		}
+
+		// A submenu toggle names itself after the label, and a screen reader
+		// read the English title next to the Turkish one.
+		$head = preg_replace_callback(
+			'/aria-label="[^"]*"/',
+			function ( $attribute ) use ( $label, $title ) {
+				return str_replace( esc_attr( wp_strip_all_tags( $label ) ), esc_attr( wp_strip_all_tags( wp_kses_post( $title ) ) ), $attribute[0] );
+			},
+			$head
+		);
+
+		return $head . $rest;
+	}
+
+	/**
+	 * Keep the query string and fragment of a navigation item's stored address.
+	 *
+	 * The translated address replaces the stored one, which dropped a link
+	 * to /contact/#form down to the top of the Turkish page. WordPress query
+	 * variables (?page_id=114 saved under plain permalinks) name the entry
+	 * the translated address already names, so they are not carried.
+	 *
+	 * @param string $url    Address of the entry in the language being viewed.
+	 * @param string $stored Address the block stored.
+	 * @return string The address with the stored query and fragment.
+	 */
+	private function carry_link_target( $url, $stored ) {
+		global $wp;
+
+		$query    = (string) wp_parse_url( $stored, PHP_URL_QUERY );
+		$fragment = (string) wp_parse_url( $stored, PHP_URL_FRAGMENT );
+
+		if ( '' !== $query ) {
+			wp_parse_str( $query, $args );
+			$routing = isset( $wp->public_query_vars ) ? array_flip( $wp->public_query_vars ) : array();
+			$url     = add_query_arg( urlencode_deep( array_diff_key( $args, $routing ) ), $url );
+		}
+
+		return '' === $fragment ? $url : $url . '#' . $fragment;
+	}
+
+	/**
+	 * Send the Home Link, Site Title and Site Logo blocks to the language home.
+	 *
+	 * They link to the bare home, so a visitor reading Turkish who clicked the
+	 * site title landed on the default language.
+	 *
+	 * @param string $block_content Markup the block rendered.
+	 * @return string Markup linking to the home of the language being viewed.
+	 */
+	public function filter_home_link_block( $block_content ) {
+		$lang = $this->get_current_language();
+
+		if ( is_admin() || ! is_string( $block_content ) || '' === $lang || $lang === $this->get_default_language() ) {
+			return $block_content;
+		}
+
+		// The blocks print home_url() with or without the trailing slash.
+		return str_replace(
+			array( 'href="' . esc_url( home_url() ) . '"', 'href="' . esc_url( home_url( '/' ) ) . '"' ),
+			'href="' . esc_url( $this->get_language_url( $lang ) ) . '"',
+			$block_content
+		);
 	}
 
 	/**
