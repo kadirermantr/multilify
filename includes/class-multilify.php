@@ -131,6 +131,7 @@ class Multilify {
 		add_filter( 'post_link', array( $this, 'filter_permalink' ), 10, 2 );
 		add_filter( 'page_link', array( $this, 'filter_permalink' ), 10, 2 );
 		add_filter( 'post_type_link', array( $this, 'filter_permalink' ), 10, 2 );
+		add_filter( 'attachment_link', array( $this, 'filter_attachment_link' ), 10, 2 );
 
 		// Title filter for the <title> tag. wp_title() and, for themes with
 		// title-tag support, wp_get_document_title() build it from single_post_title.
@@ -2657,59 +2658,29 @@ class Multilify {
 			return $url;
 		}
 
-		$lang         = $this->get_current_language();
-		$default_lang = $this->get_default_language();
+		$lang = $this->get_current_language();
 
 		// The front page lives at the language home, never under its own slug.
 		if ( $post->ID === $this->front_page_id() ) {
-			return $lang === $default_lang ? $url : home_url( '/' . $lang . '/' );
+			return $lang === $this->get_default_language() ? $url : $this->get_language_url( $lang );
 		}
 
-		// Get custom slug for this language.
-		$custom_slug = get_post_meta( $post->ID, '_multilang_slug_' . $lang, true );
-
-		// The default language keeps WordPress' own URL so each post has a single canonical address.
-		if ( $lang === $default_lang && empty( $custom_slug ) ) {
-			return $url;
-		}
-
-		$path = $this->build_translated_path( $post, $custom_slug );
-
-		if ( '' === $path ) {
-			return $url;
-		}
-
-		if ( $lang === $default_lang ) {
-			return home_url( '/' . $path . '/' );
-		}
-
-		return home_url( '/' . $lang . '/' . $path . '/' );
-	}
-
-	/**
-	 * Build the path a translated permalink should point at.
-	 *
-	 * Keeps the ancestor segments of a hierarchical post so that a child page
-	 * resolves, and only swaps the post's own segment for the translated slug.
-	 *
-	 * @param WP_Post $post        Post the permalink belongs to.
-	 * @param string  $custom_slug Translated slug, empty when the post is untranslated.
-	 * @return string Path without surrounding slashes.
-	 */
-	private function build_translated_path( $post, $custom_slug ) {
-		return $this->build_translated_path_for( $post, $custom_slug, $this->get_current_language() );
+		return $this->translated_permalink( $post, $lang, $url );
 	}
 
 	/**
 	 * Build the path for a post in an explicit language.
 	 *
+	 * Keeps the ancestor segments of a hierarchical post so that a child page
+	 * resolves, each in the language's own form when it has one.
+	 *
 	 * @param WP_Post $post        Post the path is built for.
-	 * @param string  $custom_slug Translated slug, empty when the post is untranslated.
+	 * @param string  $custom_slug Translated slug, empty when the post has none in this language.
 	 * @param string  $lang_code   Language the ancestors should be resolved in.
 	 * @return string Path without surrounding slashes.
 	 */
 	private function build_translated_path_for( $post, $custom_slug, $lang_code ) {
-		$slug = ! empty( $custom_slug ) ? $custom_slug : $post->post_name;
+		$slug = '' !== (string) $custom_slug ? (string) $custom_slug : $this->entry_slug( $post, $lang_code );
 
 		if ( '' === $slug ) {
 			return '';
@@ -2731,11 +2702,238 @@ class Multilify {
 				break;
 			}
 
-			$ancestor_slug = get_post_meta( $ancestor->ID, '_multilang_slug_' . $lang_code, true );
-			array_unshift( $segments, ! empty( $ancestor_slug ) ? $ancestor_slug : $ancestor->post_name );
+			array_unshift( $segments, $this->entry_slug( $ancestor, $lang_code ) );
 
 			$parent = (int) $ancestor->post_parent;
 			++$guard;
+		}
+
+		return implode( '/', $segments );
+	}
+
+	/**
+	 * The slug an entry answers to in a language.
+	 *
+	 * A language without a slug of its own uses the one the default language
+	 * gave the entry, which is its public name: #105 internal-name renamed
+	 * public-name was linked as /tr/internal-name/ under every other language.
+	 *
+	 * @param WP_Post $post      Entry the slug belongs to.
+	 * @param string  $lang_code Language code.
+	 * @return string Slug, the entry's post_name when no language renamed it.
+	 */
+	private function entry_slug( $post, $lang_code ) {
+		$slug = $this->get_translation( $post->ID, 'slug', $lang_code );
+
+		if ( '' === $slug && $lang_code !== $this->get_default_language() ) {
+			$slug = $this->get_translation( $post->ID, 'slug', $this->get_default_language() );
+		}
+
+		return '' !== $slug ? $slug : (string) $post->post_name;
+	}
+
+	/**
+	 * Build an entry's address in a language.
+	 *
+	 * Every translated address the plugin prints or redirects to comes from
+	 * here, so they all follow the permalink structure: its trailing slash
+	 * (on /%postname% each slashed link answered 301), and index.php/ under
+	 * PATHINFO permalinks. A prefixed language keeps the flat
+	 * /{lang}/{path}/ form its rewrite rules expect.
+	 *
+	 * @param WP_Post $post     Entry of a translated post type.
+	 * @param string  $lang     Language code.
+	 * @param string  $core_url WordPress' own permalink for the entry, empty to fall back on the language home.
+	 * @return string Absolute URL.
+	 */
+	private function translated_permalink( $post, $lang, $core_url ) {
+		$own_slug = $this->get_translation( $post->ID, 'slug', $lang );
+
+		// Without a slug of its own the default language keeps WordPress'
+		// address. A child renamed only through its parent was printed as
+		// /about-us/kid-b/, which nothing resolves without a prefix.
+		if ( $lang === $this->get_default_language() ) {
+			return '' === $own_slug ? $core_url : $this->swap_entry_path( $post, $core_url, $this->build_translated_path_for( $post, $own_slug, $lang ) );
+		}
+
+		$path = $this->build_translated_path_for( $post, $own_slug, $lang );
+
+		// A draft never given a name has no path, and its preview link led to the language home.
+		if ( '' === $path ) {
+			return '' !== $core_url ? $core_url : $this->prefixed_url( $lang );
+		}
+
+		return $this->prefixed_url( $lang, $path, is_post_type_hierarchical( $post->post_type ) ? 'page' : 'single' );
+	}
+
+	/**
+	 * Build an address under a language prefix.
+	 *
+	 * @param string $lang_code Language code.
+	 * @param string $path      Path after the prefix, without surrounding slashes. Empty for the language home.
+	 * @param string $type      Kind of address, passed to user_trailingslashit().
+	 * @return string Absolute URL.
+	 */
+	private function prefixed_url( $lang_code, $path = '', $type = '' ) {
+		global $wp_rewrite;
+
+		// index.php/ under PATHINFO permalinks, where a server without rewrites
+		// can only reach WordPress through it.
+		$root = $wp_rewrite instanceof WP_Rewrite ? $wp_rewrite->root : '';
+		$base = '/' . $root . $lang_code . '/';
+
+		// The bare language home keeps its slash, as the bare site home does.
+		if ( '' === $path ) {
+			return home_url( $base );
+		}
+
+		return home_url( user_trailingslashit( $base . $path, $type ) );
+	}
+
+	/**
+	 * Put a translated path in place of the entry's own one inside its permalink.
+	 *
+	 * The default language has no prefix, so its address stays inside the
+	 * permalink structure. Built from the bare slug, it lost the structure's
+	 * front or %category%: under /blog/%postname%/ a renamed entry was printed
+	 * as /public-name/, a 404, and its real address redirected there.
+	 *
+	 * @param WP_Post $post     Entry the address belongs to.
+	 * @param string  $core_url WordPress' own permalink for the entry.
+	 * @param string  $path     Path the entry answers to, without surrounding slashes.
+	 * @return string The permalink with the path swapped, or the flat address when the structure does not carry the entry's name.
+	 */
+	private function swap_entry_path( $post, $core_url, $path ) {
+		global $wp_rewrite;
+
+		$hierarchical = is_post_type_hierarchical( $post->post_type );
+		$type         = $hierarchical ? 'page' : 'single';
+		$own          = $hierarchical ? (string) get_page_uri( $post ) : (string) $post->post_name;
+
+		if ( '' === $own || $own === $path ) {
+			return $core_url;
+		}
+
+		$length = strcspn( $core_url, '?#' );
+		$base   = untrailingslashit( substr( $core_url, 0, $length ) ) . '/';
+		$at     = strrpos( $base, '/' . $own . '/' );
+
+		// A structure such as /archives/%post_id% names no entry. The flat
+		// address resolves there, and without it the slug did nothing while
+		// /public-name stayed a second address of the entry.
+		if ( false === $at ) {
+			$root = $wp_rewrite instanceof WP_Rewrite ? $wp_rewrite->root : '';
+
+			return home_url( user_trailingslashit( '/' . $root . $path, $type ) );
+		}
+
+		$base = substr_replace( $base, '/' . $path . '/', $at, strlen( $own ) + 2 );
+
+		return user_trailingslashit( $base, $type ) . substr( $core_url, $length );
+	}
+
+	/**
+	 * Read an entry's permalink without the language applied.
+	 *
+	 * @param WP_Post $post Entry.
+	 * @return string WordPress' own permalink.
+	 */
+	private function core_permalink( $post ) {
+		$filters = array( 'post_link', 'page_link', 'post_type_link' );
+
+		foreach ( $filters as $filter ) {
+			remove_filter( $filter, array( $this, 'filter_permalink' ), 10 );
+		}
+
+		$permalink = (string) get_permalink( $post );
+
+		foreach ( $filters as $filter ) {
+			add_filter( $filter, array( $this, 'filter_permalink' ), 10, 2 );
+		}
+
+		return $permalink;
+	}
+
+	/**
+	 * Keep an attachment on WordPress' own address.
+	 *
+	 * WordPress builds an attachment link on the parent's permalink, which
+	 * carries the language by then, and an attachment has no address under a prefix:
+	 * a [gallery] on a Turkish entry linked /tr/ekimde-liman/harbor-photo/, a
+	 * 404, whether attachment pages are enabled or send on to the file.
+	 *
+	 * @param string $link    Attachment link as WordPress built it.
+	 * @param int    $post_id Attachment ID.
+	 * @return string Attachment link built on the parent's own permalink.
+	 */
+	public function filter_attachment_link( $link, $post_id ) {
+		$attachment = get_post( $post_id );
+		$parent     = $attachment instanceof WP_Post && $attachment->post_parent ? get_post( $attachment->post_parent ) : null;
+
+		if ( ! $parent instanceof WP_Post ) {
+			return $link;
+		}
+
+		// A page parent is read through _get_page_link(), which the language
+		// never touches, so only a link that starts with the filtered one moves.
+		$filtered = trailingslashit( (string) get_permalink( $parent ) );
+		$own      = trailingslashit( $this->core_permalink( $parent ) );
+
+		if ( $filtered === $own || 0 !== strpos( $link, $filtered ) ) {
+			return $link;
+		}
+
+		return $own . substr( $link, strlen( $filtered ) );
+	}
+
+	/**
+	 * Whether the request may be answered with a redirect.
+	 *
+	 * Only GET and HEAD, as in redirect_canonical(): a redirected POST loses
+	 * its body, so a form posting to the site root lost its submission.
+	 *
+	 * @return bool
+	 */
+	private function is_redirectable_request() {
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_key( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : 'GET';
+
+		return in_array( $method, array( 'GET', 'HEAD' ), true );
+	}
+
+	/**
+	 * Carry the request's query string over to a redirect target.
+	 *
+	 * Taken as it came: esc_url_raw() read a query holding a colon as a URL
+	 * of an unknown protocol and dropped it whole. wp_safe_redirect() still
+	 * cleans the address and keeps it on this site.
+	 *
+	 * @param string $target Redirect target without a query string.
+	 * @return string Target with the query string, when there is one.
+	 */
+	private function with_query_string( $target ) {
+		$query = isset( $_SERVER['QUERY_STRING'] ) ? (string) wp_unslash( $_SERVER['QUERY_STRING'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- wp_safe_redirect() sanitizes the whole address; sanitizing here mangled the query.
+
+		return '' !== $query ? $target . '?' . $query : $target;
+	}
+
+	/**
+	 * Join path segments for comparison, without the permalink root.
+	 *
+	 * Under PATHINFO permalinks an address opens with index.php/, which may
+	 * or may not have been read off the request already. Dropped on both
+	 * sides, a request and the address it is compared with always agree.
+	 *
+	 * @param array $segments Path segments below the home.
+	 * @return string Sanitized segments joined with slashes.
+	 */
+	private function path_below_root( $segments ) {
+		global $wp_rewrite;
+
+		$segments = array_values( array_filter( array_map( 'sanitize_title', $segments ) ) );
+		$root     = $wp_rewrite instanceof WP_Rewrite ? sanitize_title( trim( $wp_rewrite->root, '/' ) ) : '';
+
+		if ( '' !== $root && isset( $segments[0] ) && $segments[0] === $root ) {
+			array_shift( $segments );
 		}
 
 		return implode( '/', $segments );
@@ -2880,7 +3078,7 @@ class Multilify {
 		 *
 		 * @param bool $enabled Whether detection is active. Default true.
 		 */
-		if ( ! apply_filters( 'multilify_enable_browser_detection', true ) ) {
+		if ( ! apply_filters( 'multilify_enable_browser_detection', true ) || ! $this->is_redirectable_request() ) {
 			return;
 		}
 
@@ -2894,6 +3092,12 @@ class Multilify {
 		$codes    = wp_list_pluck( $this->get_languages(), 'code' );
 
 		if ( ! empty( $segments[0] ) && in_array( $segments[0], $codes, true ) ) {
+			return;
+		}
+
+		// With a single language there is nowhere to send anyone, so the
+		// answer is the same for every visitor and may be cached as one.
+		if ( count( $codes ) < 2 ) {
 			return;
 		}
 
@@ -2918,8 +3122,10 @@ class Multilify {
 			return;
 		}
 
+		// The query string travels along, as in WordPress' own canonical
+		// redirect: /?utm_source=x arrived at /de/ without its campaign.
 		nocache_headers();
-		wp_safe_redirect( $this->get_language_url( $target ), 302 );
+		wp_safe_redirect( $this->with_query_string( $this->get_language_url( $target ) ), 302 );
 		exit;
 	}
 
@@ -2953,7 +3159,9 @@ class Multilify {
 	 * duplicate address the prefix-free default exists to avoid.
 	 */
 	public function redirect_default_language_prefix() {
-		if ( is_admin() || is_trackback() ) {
+		global $wp_rewrite;
+
+		if ( is_admin() || is_trackback() || ! $this->is_redirectable_request() ) {
 			return;
 		}
 
@@ -2966,18 +3174,13 @@ class Multilify {
 		$segments = $this->get_request_path_segments();
 		array_shift( $segments );
 
+		// Under PATHINFO permalinks the bare address is reached through index.php/.
+		$root   = $wp_rewrite instanceof WP_Rewrite ? $wp_rewrite->root : '';
 		$path   = implode( '/', array_filter( $segments ) );
-		$target = home_url( '' !== $path ? user_trailingslashit( '/' . $path ) : '/' );
+		$target = home_url( '' !== $path ? user_trailingslashit( '/' . $root . $path ) : '/' );
 
 		// The query string travels along: /en/?s=harbour lost its search.
-		// Sanitized with its leading ?, or esc_url_raw() reads it as a host.
-		$query = isset( $_SERVER['QUERY_STRING'] ) ? esc_url_raw( '?' . wp_unslash( $_SERVER['QUERY_STRING'] ) ) : '';
-
-		if ( '' !== $query && '?' !== $query ) {
-			$target .= $query;
-		}
-
-		wp_safe_redirect( $target, 301 );
+		wp_safe_redirect( $this->with_query_string( $target ), 301 );
 		exit;
 	}
 
@@ -2997,15 +3200,18 @@ class Multilify {
 	 * A prefixed language gets the same treatment. Its entry was reachable
 	 * under the post's own name as well as under its translated slug, so
 	 * /tr/the-harbour/ and /tr/liman/ both answered, and so did a nested path
-	 * written with an untranslated parent.
+	 * written with an untranslated parent. The posts page is a page with an
+	 * address of its own too, so /tr/journal/ goes to /tr/gunluk/ and keeps
+	 * its page number.
 	 */
 	public function redirect_to_translated_permalink() {
 		// A trackback is a POST and must not be bounced. Everything else that
 		// hangs off an entry, a feed, an embed, a page number, travels with it.
-		if ( is_admin() || is_preview() || is_trackback() || ! is_singular() ) {
+		if ( is_admin() || is_preview() || is_trackback() || ! $this->is_redirectable_request() || ! ( is_singular() || is_home() ) ) {
 			return;
 		}
 
+		// On the blog home without a posts page this is no entry at all.
 		$post = get_queried_object();
 
 		if ( ! $post instanceof WP_Post || 'publish' !== $post->post_status ) {
@@ -3023,32 +3229,27 @@ class Multilify {
 			return;
 		}
 
-		$lang       = $this->get_current_language();
-		$is_default = ( $lang === $this->get_default_language() );
-		$custom     = (string) get_post_meta( $post->ID, '_multilang_slug_' . $lang, true );
+		$lang      = $this->get_current_language();
+		$canonical = $this->get_language_url( $lang, $post->ID );
 
-		// The default language keeps WordPress' own address unless it was
-		// given a slug of its own, and then there is nothing to redirect.
-		if ( $is_default && '' === $custom ) {
+		// An entry the default language left alone keeps WordPress' own
+		// address, and WordPress' own canonical redirect.
+		if ( $lang === $this->get_default_language() && $canonical === $this->core_permalink( $post ) ) {
 			return;
 		}
 
-		$canonical = $this->build_translated_path_for( $post, $custom, $lang );
+		// Compared as paths below the home, segment by segment, the way the
+		// request is read.
+		$home_path      = trim( (string) wp_parse_url( home_url(), PHP_URL_PATH ), '/' );
+		$canonical_path = trim( (string) wp_parse_url( $canonical, PHP_URL_PATH ), '/' );
 
-		if ( '' === $canonical ) {
-			return;
+		if ( '' !== $home_path && 0 === strpos( $canonical_path . '/', $home_path . '/' ) ) {
+			$canonical_path = (string) substr( $canonical_path, strlen( $home_path ) + 1 );
 		}
 
-		$segments = array_values( array_filter( array_map( 'sanitize_title', $this->get_request_path_segments() ) ) );
-
-		// The prefix is not part of the entry's path; it goes back on below.
-		if ( ! $is_default && isset( $segments[0] ) && $segments[0] === $lang ) {
-			array_shift( $segments );
-		}
-
-		$prefix     = $is_default ? '' : '/' . $lang;
-		$requested  = implode( '/', $segments );
-		$candidates = array( $this->split_request_tail( $requested ) );
+		$canonical_path = $this->path_below_root( explode( '/', $canonical_path ) );
+		$requested      = $this->path_below_root( $this->get_request_path_segments() );
+		$candidates     = array( $this->split_request_tail( $requested ) );
 
 		// /entry/2/ is how WordPress addresses a paged entry. Here, unlike on
 		// the request filter, the entry is already known, so a trailing number
@@ -3057,23 +3258,31 @@ class Multilify {
 			$candidates[] = array( $matches[1], $matches[2] );
 		}
 
+		$names = array_filter(
+			array(
+				$post->post_name,
+				$this->entry_slug( $post, $lang ),
+				$this->entry_slug( $post, $this->get_default_language() ),
+			)
+		);
+
 		foreach ( $candidates as $candidate ) {
 			$parts = explode( '/', $candidate[0] );
 
 			// The split is the right one only when what is left names the entry.
 			// An empty segment never names the entry, even when the entry has
 			// no translated slug to compare it with.
-			if ( '' === end( $parts ) || ( end( $parts ) !== $post->post_name && end( $parts ) !== $custom ) ) {
+			if ( '' === end( $parts ) || ! in_array( end( $parts ), $names, true ) ) {
 				continue;
 			}
 
-			if ( $canonical === $candidate[0] ) {
+			if ( $canonical_path === $candidate[0] ) {
 				return;
 			}
 
-			$path = $canonical . ( '' !== $candidate[1] ? '/' . $candidate[1] : '' );
+			$target = '' !== $candidate[1] ? user_trailingslashit( trailingslashit( $canonical ) . $candidate[1] ) : $canonical;
 
-			wp_safe_redirect( home_url( $prefix . '/' . $path . '/' ), 301 );
+			wp_safe_redirect( $target, 301 );
 			exit;
 		}
 	}
@@ -3266,9 +3475,10 @@ class Multilify {
 	 */
 	public function get_language_url( $lang_code, $post_id = null ) {
 		$is_default = ( $lang_code === $this->get_default_language() );
+		$home       = $is_default ? home_url( '/' ) : $this->prefixed_url( $lang_code );
 
 		if ( ! $post_id ) {
-			return $is_default ? home_url( '/' ) : home_url( '/' . $lang_code . '/' );
+			return $home;
 		}
 
 		$post = get_post( $post_id );
@@ -3276,43 +3486,18 @@ class Multilify {
 		// The front page is the language home, so the switcher and hreflang
 		// point there rather than at the page's slug.
 		if ( ! $post instanceof WP_Post || $post->ID === $this->front_page_id() ) {
-			return $is_default ? home_url( '/' ) : home_url( '/' . $lang_code . '/' );
+			return $home;
 		}
 
 		// An attachment or a product has no address under a prefix, so the
 		// switcher on one of those used to send every other language to a 404.
 		if ( ! in_array( $post->post_type, $this->get_translatable_post_types(), true ) ) {
-			return $is_default ? get_permalink( $post ) : home_url( '/' . $lang_code . '/' );
+			return $is_default ? get_permalink( $post ) : $home;
 		}
 
-		$custom_slug = get_post_meta( $post->ID, '_multilang_slug_' . $lang_code, true );
-
-		// An untranslated post in the default language keeps its canonical
-		// WordPress URL. filter_permalink() would rewrite that into the language
-		// being viewed, so it is suspended for the length of this call.
-		if ( $is_default && empty( $custom_slug ) ) {
-			remove_filter( 'post_link', array( $this, 'filter_permalink' ), 10 );
-			remove_filter( 'page_link', array( $this, 'filter_permalink' ), 10 );
-			remove_filter( 'post_type_link', array( $this, 'filter_permalink' ), 10 );
-
-			$permalink = get_permalink( $post );
-
-			add_filter( 'post_link', array( $this, 'filter_permalink' ), 10, 2 );
-			add_filter( 'page_link', array( $this, 'filter_permalink' ), 10, 2 );
-			add_filter( 'post_type_link', array( $this, 'filter_permalink' ), 10, 2 );
-
-			return $permalink;
-		}
-
-		$path = $this->build_translated_path_for( $post, $custom_slug, $lang_code );
-
-		if ( '' === $path ) {
-			return $is_default ? home_url( '/' ) : home_url( '/' . $lang_code . '/' );
-		}
-
-		return $is_default
-			? home_url( '/' . $path . '/' )
-			: home_url( '/' . $lang_code . '/' . $path . '/' );
+		// The default language builds on WordPress' own permalink, which
+		// filter_permalink() would rewrite into the language being viewed.
+		return $this->translated_permalink( $post, $lang_code, $is_default ? $this->core_permalink( $post ) : '' );
 	}
 
 	/**
