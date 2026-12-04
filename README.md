@@ -15,9 +15,11 @@ A powerful, lightweight, and **100% free** multilingual content management syste
 - **Performance First** - Advanced caching system with database indexing
 - **Security Hardened** - Built with WordPress security best practices
 - **Visual Editor** - Translate content using the familiar WordPress editor
-- **Language Switcher** - Built-in customizable switcher, as a `[multilify_switcher]` shortcode or a `multilify_switcher()` template tag
+- **Language Switcher** - Built-in customizable switcher, as a block, a `[multilify_switcher]` shortcode or a `multilify_switcher()` template tag
 - **Auto Detection** - Browser language detection for first-time visitors, remembered per visitor
 - **SEO Optimized** - Clean URLs, `rel="alternate"` hreflang tags with `x-default` for the languages an entry is translated into, a sitemap per language, and a `<html lang>` attribute and `Content-Language` header that follow the language being viewed
+- **Archives, Excerpts and Terms** - Category, tag, author and date archives under each language prefix, translatable term names, excerpts and a site title and tagline for each language
+- **SEO and Cache Plugins** - Canonicals, titles, descriptions and breadcrumbs of translated pages follow the language next to Yoast SEO, Rank Math, SEOPress, All in One SEO, Slim SEO and The SEO Framework; page caches do not store the redirect at the site root
 - **Translation Progress** - See how complete each language is from the settings screen
 - **Custom Post Types** - Translate any post type through the `multilify_post_types` filter
 - **No External Services** - All translations stored locally on your server
