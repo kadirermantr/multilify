@@ -119,10 +119,9 @@ class Multilify {
 		add_filter( 'page_link', array( $this, 'filter_permalink' ), 10, 2 );
 		add_filter( 'post_type_link', array( $this, 'filter_permalink' ), 10, 2 );
 
-		// Title filters for the <title> tag. wp_title() builds its title from
-		// single_post_title, and themes with title-tag support from these parts.
+		// Title filter for the <title> tag. wp_title() and, for themes with
+		// title-tag support, wp_get_document_title() build it from single_post_title.
 		add_filter( 'single_post_title', array( $this, 'filter_single_post_title' ), 10, 2 );
-		add_filter( 'document_title_parts', array( $this, 'filter_document_title_parts' ), 10, 1 );
 
 		// SEO and accessibility: document language, alternates and content negotiation.
 		add_filter( 'language_attributes', array( $this, 'filter_language_attributes' ), 10, 2 );
@@ -131,6 +130,13 @@ class Multilify {
 		add_filter( 'get_canonical_url', array( $this, 'filter_canonical_url' ), 10, 2 );
 		add_filter( 'wp_headers', array( $this, 'filter_content_language_header' ) );
 		add_filter( 'oembed_request_post_id', array( $this, 'resolve_oembed_post_id' ), 10, 2 );
+		// The translation enters where WordPress splits an entry into pages, so
+		// the more tag, paged entries, excerpts and feeds all read it.
+		add_filter( 'content_pagination', array( $this, 'filter_content_pagination' ), 10, 2 );
+		add_filter( 'feed_link', array( $this, 'filter_feed_link' ) );
+		// A comment posted from a language page returns to that page.
+		add_action( 'comment_form', array( $this, 'render_comment_language_field' ) );
+		add_filter( 'comment_post_redirect', array( $this, 'filter_comment_post_redirect' ), 10, 2 );
 
 		// The default language has no prefix of its own, so an address carrying
 		// one is sent to the address without it.
@@ -2509,20 +2515,9 @@ class Multilify {
 			return $title;
 		}
 
-		$lang             = $this->get_current_language();
-		$translated_title = get_post_meta( $post_id, '_multilang_title_' . $lang, true );
+		$translated_title = $this->translated_title( $post_id, $title );
 
-		/**
-		 * Filter the translated post title before it is displayed.
-		 *
-		 * @param string $translated_title Stored translation, empty when untranslated.
-		 * @param string $title            Original post title.
-		 * @param int    $post_id          Post being displayed.
-		 * @param string $lang             Active language code.
-		 */
-		$translated_title = apply_filters( 'multilify_translated_title', $translated_title, $title, $post_id, $lang );
-
-		if ( ! empty( $translated_title ) ) {
+		if ( '' !== $translated_title ) {
 			return $this->format_title_like_core( $translated_title, $post_id );
 		}
 
@@ -2567,51 +2562,35 @@ class Multilify {
 	}
 
 	/**
-	 * Filter post content
+	 * Translate the current entry's text when it reaches the_content unsplit.
 	 *
-	 * @param string $content Original post content.
-	 * @return string Translated content when available, original content otherwise.
+	 * The translation normally enters through content_pagination (see
+	 * filter_content_pagination()), so the_content already receives the
+	 * translated part. This covers code that passes the entry's stored text to
+	 * the_content itself. Any other text is left alone: replacing every string
+	 * while a translated entry was the global post printed that entry's text
+	 * in a related-posts section or a theme section showing another page.
+	 *
+	 * @param string $content Content being filtered.
+	 * @return string Translated content when it is the current entry's own text.
 	 */
 	public function filter_content( $content ) {
 		if ( is_admin() ) {
 			return $content;
 		}
 
-		$post_id = get_the_ID();
-
-		// Outside the loop there is no reliable post to translate.
-		if ( ! $post_id ) {
-			return $content;
-		}
+		$post = get_post();
 
 		// A protected entry hands this filter WordPress' password form in
 		// place of its content. Returning the translation instead served the
 		// full text in every other language without the password.
-		if ( post_password_required( $post_id ) ) {
+		if ( ! $post instanceof WP_Post || $content !== $post->post_content || post_password_required( $post ) ) {
 			return $content;
 		}
 
-		// Feeds are translated like pages: a /{lang}/feed/ item already
-		// carried the translated title, and the source body under it made
-		// every item half one language and half another.
-		$lang               = $this->get_current_language();
-		$translated_content = get_post_meta( $post_id, '_multilang_content_' . $lang, true );
+		$translated_content = $this->translated_content( $post );
 
-		/**
-		 * Filter the translated post content before it is displayed.
-		 *
-		 * @param string $translated_content Stored translation, empty when untranslated.
-		 * @param string $content            Original post content.
-		 * @param int    $post_id            Post being displayed.
-		 * @param string $lang               Active language code.
-		 */
-		$translated_content = apply_filters( 'multilify_translated_content', $translated_content, $content, $post_id, $lang );
-
-		if ( ! empty( $translated_content ) ) {
-			return $translated_content;
-		}
-
-		return $content;
+		return '' !== $translated_content ? $translated_content : $content;
 	}
 
 	/**
@@ -3160,21 +3139,36 @@ class Multilify {
 		 * @param string $lang        Active Multilify language code.
 		 * @param string $site_locale Locale the site runs in.
 		 */
-		$locale = (string) apply_filters( 'multilify_locale', $this->installed_locale_for( $lang, $site_locale ), $lang, $site_locale );
+		$own_locale = $this->installed_locale_for( $lang );
+		$locale     = (string) apply_filters( 'multilify_locale', '' !== $own_locale ? $own_locale : $site_locale, $lang, $site_locale );
+
+		// Whether WordPress runs in a pack chosen for this language, whose own
+		// direction then holds for languages the code list does not know.
+		$own_pack = '' !== $locale && $locale === $own_locale;
 
 		if ( '' !== $locale && $locale !== $site_locale ) {
-			switch_to_locale( $locale );
+			$own_pack = switch_to_locale( $locale );
+		}
+
+		// Without the language's own pack WordPress runs in another locale and
+		// takes that locale's direction, so an Arabic page loaded no right-to-left
+		// stylesheet and carried no rtl body class. The style queue read the
+		// direction at init, before the language was known.
+		global $wp_locale;
+
+		if ( $wp_locale instanceof WP_Locale ) {
+			$wp_locale->text_direction  = $this->is_rtl_language( $lang ) || ( $own_pack && is_rtl() ) ? 'rtl' : 'ltr';
+			wp_styles()->text_direction = $wp_locale->text_direction;
 		}
 	}
 
 	/**
 	 * Find the installed WordPress language a code stands for.
 	 *
-	 * @param string $lang        Multilify language code.
-	 * @param string $site_locale Locale to fall back to.
-	 * @return string Locale such as de_DE.
+	 * @param string $lang Multilify language code.
+	 * @return string Locale such as de_DE, or '' when none is installed.
 	 */
-	private function installed_locale_for( $lang, $site_locale ) {
+	private function installed_locale_for( $lang ) {
 		// strtr, not strtoupper: the C library maps i to İ under a Turkish locale.
 		$preferred = $lang . '_' . strtr( $lang, 'abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' );
 		$installed = get_available_languages();
@@ -3190,7 +3184,7 @@ class Multilify {
 		}
 
 		// English needs no language pack: it is the locale WordPress is written in.
-		return 'en' === $lang ? 'en_US' : $site_locale;
+		return 'en' === $lang ? 'en_US' : '';
 	}
 
 	/**
@@ -3303,6 +3297,12 @@ class Multilify {
 			return;
 		}
 
+		// A preview of a draft, scheduled or private entry declared addresses
+		// that answer 404 to everyone but its editors.
+		if ( $post_id && 'publish' !== get_post_status( $post_id ) ) {
+			return;
+		}
+
 		$default = $this->get_default_language();
 
 		foreach ( $languages as $language ) {
@@ -3363,7 +3363,16 @@ class Multilify {
 			return $canonical_url;
 		}
 
-		return $this->get_language_url( $default, $post->ID );
+		$default_url = $this->get_language_url( $default, $post->ID );
+		$address     = get_permalink( $post );
+
+		// WordPress appended the part or comment page being viewed to the
+		// entry's address. Dropping it pointed /de/entry/2/ at the first part.
+		if ( is_string( $address ) && 0 === strpos( $canonical_url, $address ) ) {
+			return $default_url . substr( $canonical_url, strlen( $address ) );
+		}
+
+		return $default_url;
 	}
 
 	/**
@@ -3373,17 +3382,24 @@ class Multilify {
 	 * WordPress' own addresses, so a translated entry advertised an oEmbed link
 	 * that answered "invalid URL".
 	 *
+	 * WordPress also runs this filter for every address a page embeds, so the
+	 * language is only taken from the address inside the oEmbed endpoint. A
+	 * page embedding a video rendered everything after it in the default
+	 * language.
+	 *
 	 * @param int    $post_id Post ID core found, 0 when none.
 	 * @param string $url     URL being embedded.
 	 * @return int Post ID.
 	 */
 	public function resolve_oembed_post_id( $post_id, $url ) {
-		if ( $post_id ) {
-			return $post_id;
-		}
-
+		$host      = str_replace( 'www.', '', (string) wp_parse_url( $url, PHP_URL_HOST ) );
 		$path      = trim( (string) wp_parse_url( $url, PHP_URL_PATH ), '/' );
 		$home_path = trim( (string) wp_parse_url( home_url(), PHP_URL_PATH ), '/' );
+
+		// Like url_to_postid(): an address on another site is never an entry here.
+		if ( '' !== $host && str_replace( 'www.', '', (string) wp_parse_url( home_url(), PHP_URL_HOST ) ) !== $host ) {
+			return $post_id;
+		}
 
 		if ( '' !== $home_path && 0 === strpos( $path . '/', $home_path . '/' ) ) {
 			$path = trim( substr( $path, strlen( $home_path ) ), '/' );
@@ -3393,17 +3409,31 @@ class Multilify {
 		$codes    = wp_list_pluck( $this->get_languages(), 'code' );
 		$lang     = ( $segments && in_array( $segments[0], $codes, true ) ) ? array_shift( $segments ) : $this->get_default_language();
 
-		if ( ! $segments ) {
+		// The endpoint's own address carries no prefix, so the language has to
+		// come from the address being embedded, or the response named the
+		// entry in the default language and framed the default address. Set
+		// before core's own match is accepted: WordPress finds an entry with
+		// no slug in that language by itself. Only on the oEmbed route: a posts
+		// collection whose content embedded a /tr/ address printed every later
+		// item in Turkish.
+		$route = isset( $GLOBALS['wp'] ) && $GLOBALS['wp'] instanceof WP && isset( $GLOBALS['wp']->query_vars['rest_route'] ) ? untrailingslashit( (string) $GLOBALS['wp']->query_vars['rest_route'] ) : '';
+
+		if ( defined( 'REST_REQUEST' ) && REST_REQUEST && '/oembed/1.0/embed' === $route ) {
+			$this->current_language = $lang;
+		}
+
+		if ( $post_id ) {
 			return $post_id;
+		}
+
+		// A language home is the static front page, which /{lang}/ advertised
+		// in its discovery link while the endpoint answered 404 for it.
+		if ( ! $segments ) {
+			return $this->front_page_id();
 		}
 
 		list( $head ) = $this->split_request_tail( implode( '/', $segments ) );
 		$resolved     = $this->resolve_translated_path( $lang, $head );
-
-		// The endpoint's own address carries no prefix, so the language has to
-		// come from the address being embedded, or the response named the
-		// entry in the default language and framed the default address.
-		$this->current_language = $lang;
 
 		if ( $resolved['entry'] ) {
 			return (int) $resolved['entry']->ID;
@@ -3456,7 +3486,10 @@ class Multilify {
 			$attributes[] = 'xml:lang="' . esc_attr( $lang ) . '"';
 		}
 
-		if ( is_rtl() ) {
+		// From the language as well: Arabic added without its language pack runs
+		// in the site locale and was laid out left to right. is_rtl() carries
+		// the direction switch_to_language_locale() settled, own pack included.
+		if ( $this->is_rtl_language( $lang ) || is_rtl() ) {
 			array_unshift( $attributes, 'dir="rtl"' );
 		}
 
@@ -3486,10 +3519,12 @@ class Multilify {
 	/**
 	 * Translate the title wp_title() and single_post_title() print.
 	 *
-	 * Classic themes build the <title> from single_post_title. The wp_title
-	 * filter this replaced looked for the title through get_the_title(), which
-	 * the the_title filter had already translated, so it never found anything
-	 * to replace and those themes kept the source title.
+	 * Both wp_title() and wp_get_document_title() build an entry's part of the
+	 * <title> from single_post_title, and leave the site name on the front
+	 * page, so this is the only place the document title is translated. A
+	 * second substitution in document_title_parts read the stored text past
+	 * multilify_translated_title and put the page title in place of the site
+	 * name on a translated static front page.
 	 *
 	 * @param string       $title Title of the entry being viewed.
 	 * @param WP_Post|null $post  Entry being viewed.
@@ -3500,13 +3535,9 @@ class Multilify {
 			return $title;
 		}
 
-		$lang             = $this->get_current_language();
-		$translated_title = get_post_meta( $post->ID, '_multilang_title_' . $lang, true );
+		$translated_title = $this->translated_title( $post->ID, $title );
 
-		/** This filter is documented in includes/class-multilify.php */
-		$translated_title = apply_filters( 'multilify_translated_title', $translated_title, $title, $post->ID, $lang );
-
-		return ! empty( $translated_title ) ? $translated_title : $title;
+		return '' !== $translated_title ? $translated_title : $title;
 	}
 
 	/**
@@ -3639,30 +3670,181 @@ class Multilify {
 	}
 
 	/**
-	 * Filter document_title_parts for modern WordPress
+	 * An entry's title in the language being viewed, after the public filter.
 	 *
-	 * @param array $title_parts Parts making up the document title.
-	 * @return array Title parts with the translated title substituted in.
+	 * The heading, the <title> and every other title read it here, so a
+	 * multilify_translated_title callback reaches all of them.
+	 *
+	 * @param int    $post_id Entry.
+	 * @param string $title   Title WordPress would show.
+	 * @return string Translated title, or an empty string when there is none.
 	 */
-	public function filter_document_title_parts( $title_parts ) {
-		// Only a single entry has a title worth substituting; on archives
-		// get_the_ID() would hand back an arbitrary loop post.
-		if ( is_admin() || ! is_singular() ) {
-			return $title_parts;
+	private function translated_title( $post_id, $title ) {
+		$lang = $this->get_current_language();
+
+		/**
+		 * Filter the translated post title before it is displayed.
+		 *
+		 * A value that is empty or only whitespace shows the original title.
+		 *
+		 * @param string $translated_title Stored translation, empty when untranslated.
+		 * @param string $title            Original post title.
+		 * @param int    $post_id          Post being displayed.
+		 * @param string $lang             Active language code.
+		 */
+		$translated_title = apply_filters( 'multilify_translated_title', $this->get_translation( $post_id, 'title', $lang ), $title, $post_id, $lang );
+
+		return is_string( $translated_title ) && '' !== trim( $translated_title ) ? $translated_title : '';
+	}
+
+	/**
+	 * An entry's content in the language being viewed, after the public filter.
+	 *
+	 * @param WP_Post $post Entry.
+	 * @return string Translated content, or an empty string when there is none.
+	 */
+	private function translated_content( $post ) {
+		$lang = $this->get_current_language();
+
+		/**
+		 * Filter the translated post content before it is displayed.
+		 *
+		 * Applied to the whole translation, before it is split into pages. A
+		 * value that is empty or only whitespace shows the original content.
+		 *
+		 * @param string $translated_content Stored translation, empty when untranslated.
+		 * @param string $content            Original post content.
+		 * @param int    $post_id            Post being displayed.
+		 * @param string $lang               Active language code.
+		 */
+		$translated_content = apply_filters( 'multilify_translated_content', $this->get_translation( $post->ID, 'content', $lang ), $post->post_content, $post->ID, $lang );
+
+		return is_string( $translated_content ) && '' !== trim( $translated_content ) ? $translated_content : '';
+	}
+
+	/**
+	 * Hand WordPress the translation where it splits an entry into pages.
+	 *
+	 * Everything that reads an entry's text goes through these pages: the
+	 * <!--more--> teaser, the parts of a paged entry and their links, excerpts
+	 * and feeds. The translation used to replace the finished text instead, so
+	 * a listing printed the full translated text and every part of a paged
+	 * entry repeated all of it. A protected entry still shows its password
+	 * form, because get_the_content() checks the password before the pages.
+	 *
+	 * WordPress decides which /2/, /3/ addresses exist from the entry's own
+	 * content, so a translation never gets more parts than the original has.
+	 *
+	 * @param string[] $pages Parts of the entry's own content.
+	 * @param WP_Post  $post  Entry being set up.
+	 * @return string[] Parts of the translation, or the original parts.
+	 */
+	public function filter_content_pagination( $pages, $post ) {
+		if ( is_admin() || ! $post instanceof WP_Post ) {
+			return $pages;
 		}
 
-		$post_id = get_the_ID();
-		if ( ! $post_id ) {
-			return $title_parts;
+		$content = $this->translated_content( $post );
+
+		if ( '' === $content ) {
+			return $pages;
 		}
 
-		$lang             = $this->get_current_language();
-		$translated_title = get_post_meta( $post_id, '_multilang_title_' . $lang, true );
+		// Split the way WP_Query::generate_postdata() splits the original.
+		$content = str_replace(
+			array( "\n<!--nextpage-->\n", "\n<!--nextpage-->", "<!--nextpage-->\n", '<!-- wp:nextpage -->', '<!-- /wp:nextpage -->' ),
+			array( '<!--nextpage-->', '<!--nextpage-->', '<!--nextpage-->', '', '' ),
+			$content
+		);
 
-		if ( ! empty( $translated_title ) && isset( $title_parts['title'] ) ) {
-			$title_parts['title'] = $translated_title;
+		if ( 0 === strpos( $content, '<!--nextpage-->' ) ) {
+			$content = substr( $content, strlen( '<!--nextpage-->' ) );
 		}
 
-		return $title_parts;
+		// A part past the original's last one linked to an address that
+		// redirected back to page 1, so the surplus stays on the last page.
+		$parts = explode( '<!--nextpage-->', $content, max( 1, count( $pages ) ) );
+		$last  = count( $parts ) - 1;
+
+		$parts[ $last ] = str_replace( '<!--nextpage-->', "\n\n", $parts[ $last ] );
+
+		return $parts;
+	}
+
+	/**
+	 * Point the feed links of a language page at that language's feeds.
+	 *
+	 * The feed discovery links in the head of /tr/ pages named /feed/, the
+	 * default language's feed, while /tr/feed/ carries the Turkish items.
+	 *
+	 * @param string $output Feed address WordPress built.
+	 * @return string Feed address under the language prefix.
+	 */
+	public function filter_feed_link( $output ) {
+		$lang = $this->get_current_language();
+		$home = home_url( '/' );
+
+		// Plain permalinks have no /{lang}/ addresses to point at.
+		if ( is_admin() || '' === $lang || $lang === $this->get_default_language() || '' === (string) get_option( 'permalink_structure' ) ) {
+			return $output;
+		}
+
+		if ( 0 !== strpos( $output, $home ) || 0 === strpos( $output, $home . $lang . '/' ) ) {
+			return $output;
+		}
+
+		return $home . $lang . '/' . substr( $output, strlen( $home ) );
+	}
+
+	/**
+	 * Carry the language of the page into its comment form.
+	 *
+	 * The comment is posted to wp-comments-post.php, an address with no
+	 * language, so the visitor was sent back to the entry's default-language
+	 * address after commenting.
+	 */
+	public function render_comment_language_field() {
+		$lang = $this->get_current_language();
+
+		if ( is_admin() || '' === $lang || $lang === $this->get_default_language() ) {
+			return;
+		}
+
+		printf( '<input type="hidden" name="multilify_lang" value="%s" />' . "\n", esc_attr( $lang ) );
+	}
+
+	/**
+	 * Send a visitor back to the language they commented in.
+	 *
+	 * Core redirects to get_comment_link(), the default-language address. Only
+	 * the address is swapped, so the comment page, the anchor and the
+	 * moderation arguments WordPress added stay as they are.
+	 *
+	 * @param string     $location Address WordPress redirects to.
+	 * @param WP_Comment $comment  Comment just posted.
+	 * @return string Address in the language of the form.
+	 */
+	public function filter_comment_post_redirect( $location, $comment ) {
+		$lang  = isset( $_POST['multilify_lang'] ) ? sanitize_key( wp_unslash( $_POST['multilify_lang'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- A visitor's comment form carries no nonce; the value is only compared with the configured codes.
+		$codes = wp_list_pluck( $this->get_languages(), 'code' );
+
+		if ( ! $comment instanceof WP_Comment || $lang === $this->get_default_language() || ! in_array( $lang, $codes, true ) ) {
+			return $location;
+		}
+
+		// The default-language address get_comment_link() started from. A
+		// redirect_to the form carried, or another target, is left alone.
+		$address = get_permalink( $comment->comment_post_ID );
+
+		if ( ! is_string( $address ) || 0 !== strpos( $location, $address ) ) {
+			return $location;
+		}
+
+		$previous               = $this->current_language;
+		$this->current_language = $lang;
+		$translated             = get_permalink( $comment->comment_post_ID );
+		$this->current_language = $previous;
+
+		return is_string( $translated ) ? $translated . substr( $location, strlen( $address ) ) : $location;
 	}
 }
