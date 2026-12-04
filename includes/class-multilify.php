@@ -317,6 +317,9 @@ class Multilify {
 					'confirmDeleteTitle' => __( 'Delete %s?', 'multilify' ),
 					'copied'             => __( 'Copied', 'multilify' ),
 					'copyFailed'         => __( 'Press Ctrl+C to copy', 'multilify' ),
+					// Worded without a plural, which the script could not pick per language.
+					/* translators: %d: number of languages the search matches. */
+					'searchCount'        => __( 'Matching languages: %d', 'multilify' ),
 				)
 			);
 		}
@@ -1006,6 +1009,28 @@ class Multilify {
 		wp_nonce_field( 'multilify_save_' . $lang_code, 'multilify_nonce_' . $lang_code );
 
 		include MULTILIFY_INCLUDES_DIR . 'views/meta-box.php';
+	}
+
+	/**
+	 * The language a language name is written in, when the catalog wrote it.
+	 *
+	 * A screen reader reads "Français" with the admin's voice unless the name
+	 * carries its own language. Only the catalog's names are tagged: a name the
+	 * admin typed may be in any language, and tagging it with the code would
+	 * have it read with the wrong voice.
+	 *
+	 * @param string $code Language code.
+	 * @param string $name Name shown for the language.
+	 * @return string The code for a name taken from the catalog, an empty string otherwise.
+	 */
+	public function catalog_name_language( $code, $name ) {
+		$catalog = $this->get_language_catalog();
+
+		if ( isset( $catalog[ $code ] ) && $catalog[ $code ]['name'] === $name ) {
+			return $code;
+		}
+
+		return '';
 	}
 
 	/**

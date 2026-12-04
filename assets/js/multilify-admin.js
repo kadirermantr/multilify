@@ -102,6 +102,19 @@
         // outside it: it is moved under body once.
         $dialog.appendTo(document.body);
 
+        // The dialog is written for a delete. Make default asks through the
+        // same dialog with words of its own, so the delete's are kept to put
+        // back the next time a delete opens it.
+        var $confirmTitle = $dialog.find('.multilify-dialog__title');
+        var $confirmBody = $dialog.find('.multilify-dialog__body');
+        var $confirmCancel = $dialog.find('[data-multilify-dialog-cancel]');
+        var $confirmButton = $dialog.find('[data-multilify-dialog-confirm]');
+        var deleteWords = {
+            body: $confirmBody.text().trim(),
+            cancel: $confirmCancel.text().trim(),
+            button: $confirmButton.text().trim()
+        };
+
         function closeDialog() {
             $dialog.attr('hidden', true);
             $page.removeAttr('inert');
@@ -122,12 +135,19 @@
 
             lastFocus = menu ? document.querySelector('[popovertarget="' + menu.id + '"]') : document.activeElement;
 
+            var title = form.getAttribute('data-confirm-title');
+
             // A function, so a $ in the language name is never read as a pattern.
-            $dialog.find('.multilify-dialog__title').text(
-                (l10n.confirmDeleteTitle || 'Delete %s?').replace('%s', function() {
-                    return languageName;
-                })
-            );
+            $confirmTitle.text(title || (l10n.confirmDeleteTitle || 'Delete %s?').replace('%s', function() {
+                return languageName;
+            }));
+            $confirmBody.text(form.getAttribute('data-confirm-body') || deleteWords.body);
+            $confirmCancel.text(form.getAttribute('data-confirm-cancel') || deleteWords.cancel);
+
+            // Only a delete is colored as destructive.
+            $confirmButton
+                .text(form.getAttribute('data-confirm-button') || deleteWords.button)
+                .toggleClass('multilify-dialog__delete', !title);
 
             $page.attr('inert', '');
             $dialog.removeAttr('hidden');
@@ -309,9 +329,11 @@
             var $input = $picker.find('[data-multilify-flaginput]');
             var $options = $picker.find('.multilify-flagpicker__option');
 
+            // attr, not data: data() turns a flag that looks like a number or
+            // JSON into one, and it then never matched the field's text.
             function markSelected(value) {
                 $options.each(function() {
-                    var isMatch = ($(this).data('flag') === value);
+                    var isMatch = ($(this).attr('data-flag') === value);
 
                     $(this)
                         .toggleClass('is-selected', isMatch)
@@ -319,14 +341,15 @@
                         .attr('tabindex', isMatch ? '0' : '-1');
                 });
 
-                // With nothing chosen the first option stays keyboard reachable.
-                if (!$options.filter('.is-selected').length) {
-                    $options.first().attr('tabindex', '0');
+                // With nothing chosen, or a taken flag typed in, the first flag
+                // that can be picked stays keyboard reachable.
+                if (!$options.filter('.is-selected:not(:disabled)').length) {
+                    $options.not(':disabled').first().attr('tabindex', '0');
                 }
             }
 
             $options.on('click', function(e) {
-                var value = $(this).data('flag');
+                var value = $(this).attr('data-flag');
 
                 // Clicking the selected flag again clears it. Only a pointer
                 // click: Space on a checked radio must leave it checked.
@@ -350,7 +373,11 @@
 
                 e.preventDefault();
 
-                var index = $options.index(this);
+                // A flag another language shows is stepped over: selecting it
+                // wrote it into the field while focus stayed behind, and the
+                // next arrow press landed on it again.
+                var $enabled = $options.not(':disabled');
+                var index = $enabled.index(this);
                 var step = (e.key === 'ArrowRight' || e.key === 'ArrowDown') ? 1 : -1;
 
                 // In a right-to-left admin the grid starts on the right, so
@@ -358,9 +385,10 @@
                 if (document.documentElement.dir === 'rtl' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
                     step = -step;
                 }
-                var next = (index + step + $options.length) % $options.length;
 
-                $options.eq(next).trigger('focus').trigger('click');
+                var next = (index + step + $enabled.length) % $enabled.length;
+
+                $enabled.eq(next).trigger('focus').trigger('click');
             });
 
             $input.on('input', function() {
@@ -510,10 +538,19 @@
             $tabs.on('keydown', function(e) {
                 var index = $tabs.index(this);
                 var next = null;
+                var forward = 'ArrowRight';
+                var back = 'ArrowLeft';
 
-                if ('ArrowRight' === e.key || 'ArrowDown' === e.key) {
+                // Right to left, the first tab sits on the right and
+                // ArrowRight moved to the previous one, against the eye.
+                if ('rtl' === window.getComputedStyle(this.parentNode).direction) {
+                    forward = 'ArrowLeft';
+                    back = 'ArrowRight';
+                }
+
+                if (forward === e.key || 'ArrowDown' === e.key) {
                     next = (index + 1) % $tabs.length;
-                } else if ('ArrowLeft' === e.key || 'ArrowUp' === e.key) {
+                } else if (back === e.key || 'ArrowUp' === e.key) {
                     next = (index - 1 + $tabs.length) % $tabs.length;
                 } else if ('Home' === e.key) {
                     next = 0;
@@ -562,21 +599,34 @@
 
             var $list = $add.find('[data-multilify-add-list]');
             var $filter = $add.find('[data-multilify-add-filter]');
+            var $status = $add.find('[data-multilify-add-status]');
 
             $add.on('click', '.mfy-option, .mfy-tile[data-code]', function() {
                 var $pick = $(this);
 
                 $add.find('.is-picked').removeClass('is-picked');
+                $add.find('.mfy-tile').attr('aria-pressed', 'false');
                 $pick.addClass('is-picked');
+
+                if ($pick.hasClass('mfy-tile')) {
+                    $pick.attr('aria-pressed', 'true');
+                }
+
                 $code.val($pick.attr('data-code'));
                 $add.find('#lang_name').val($pick.attr('data-name'));
-                $add.find('#lang_flag').val($pick.attr('data-flag'));
+
+                // The input event brings the flag grid in step with the flag.
+                $add.find('#lang_flag').val($pick.attr('data-flag')).trigger('input');
                 updatePreview();
 
-                // A pick from the results closes them and leaves its name in the search.
+                // A pick from the results closes them and leaves its name in the
+                // search. The closed list took focus with it, which fell back to
+                // the page, so it moves to the first field the pick filled in.
                 if ($pick.hasClass('mfy-option')) {
                     $filter.val($pick.attr('data-name'));
                     $list.prop('hidden', true);
+                    $status.text('');
+                    $code.trigger('focus');
                 }
             });
 
@@ -600,6 +650,10 @@
                 });
 
                 $list.prop('hidden', 0 === shown);
+
+                // The results appear without moving focus, so their count is
+                // read out from a polite status region instead.
+                $status.text('' === query ? '' : (l10n.searchCount || 'Matching languages: %d').replace('%d', String(shown)));
             });
 
             $code.on('input', updatePreview);
@@ -609,8 +663,11 @@
             add.addEventListener('close', function() {
                 $add.find('form').get(0).reset();
                 $add.find('.is-picked').removeClass('is-picked');
+                $add.find('.mfy-tile').attr('aria-pressed', 'false');
                 $add.find('.mfy-option').prop('hidden', false);
+                $add.find('[data-multilify-flaginput]').trigger('input');
                 $list.prop('hidden', true);
+                $status.text('');
                 updatePreview();
             });
         }

@@ -8,6 +8,12 @@
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
+
+// The fields hold text in the panel's language, not the admin's: spellcheck,
+// screen readers and the writing direction follow it. The placeholders are
+// in the admin's language yet take the same tag; they go away once the field
+// holds text, which is what the tag is for.
+$multilify_dir = $this->is_rtl_language( $lang_code ) ? 'rtl' : 'ltr';
 ?>
 
 <div class="multilify-meta-box">
@@ -27,6 +33,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 				id="multilang_title_<?php echo esc_attr( $lang_code ); ?>"
 				name="multilang_title_<?php echo esc_attr( $lang_code ); ?>"
 				value="<?php echo esc_attr( $title ); ?>"
+				lang="<?php echo esc_attr( $lang_code ); ?>"
+				dir="<?php echo esc_attr( $multilify_dir ); ?>"
 				class="widefat"
 				placeholder="<?php esc_attr_e( 'Enter title in this language...', 'multilify' ); ?>">
 	</div>
@@ -39,6 +47,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 				id="multilang_slug_<?php echo esc_attr( $lang_code ); ?>"
 				name="multilang_slug_<?php echo esc_attr( $lang_code ); ?>"
 				value="<?php echo esc_attr( $slug ); ?>"
+				lang="<?php echo esc_attr( $lang_code ); ?>"
+				dir="<?php echo esc_attr( $multilify_dir ); ?>"
 				class="widefat"
 				placeholder="<?php esc_attr_e( 'example-page, beispiel-seite, ornek-sayfa...', 'multilify' ); ?>"
 				aria-describedby="multilang_slug_hint_<?php echo esc_attr( $lang_code ); ?>">
@@ -52,6 +62,18 @@ if ( ! defined( 'ABSPATH' ) ) {
 			<strong><?php esc_html_e( 'Content', 'multilify' ); ?></strong>
 		</label>
 		<?php
+		/* translators: %s: language name. */
+		$multilify_label = sprintf( __( 'Content in %s', 'multilify' ), '' !== trim( (string) $language['name'] ) ? $language['name'] : $lang_code );
+
+		// WordPress prints each editor setting as key:"value" into a script block
+		// without escaping it, so a quote in a language name broke every editor on
+		// the screen and a crafted name ran script. The label is encoded for a
+		// double-quoted JavaScript string inside a script element, and a leading
+		// brace, bracket or parenthesis is encoded too: core prints a value that
+		// starts with one raw, as an object, an array or a function.
+		$multilify_label = substr( wp_json_encode( $multilify_label, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ), 1, -1 );
+		$multilify_label = str_replace( array( '{', '[', '(' ), array( '\\u007B', '\\u005B', '\\u0028' ), $multilify_label );
+
 		$multilify_editor_id = 'multilang_content_' . $lang_code;
 		$multilify_settings  = array(
 			'textarea_name' => 'multilang_content_' . $lang_code,
@@ -59,14 +81,33 @@ if ( ! defined( 'ABSPATH' ) ) {
 			'media_buttons' => true,
 			'teeny'         => false,
 			'tinymce'       => array(
-				'toolbar1'   => 'formatselect,bold,italic,underline,bullist,numlist,blockquote,alignleft,aligncenter,alignright,link,unlink,wp_more,spellchecker,fullscreen,wp_adv',
-				// The label above points at a textarea the visual editor hides,
-				// so the editor itself is named, one per language.
-				/* translators: %s: language name. */
-				'aria_label' => sprintf( __( 'Content in %s', 'multilify' ), '' !== trim( (string) $language['name'] ) ? $language['name'] : $lang_code ),
+				'toolbar1'     => 'formatselect,bold,italic,underline,bullist,numlist,blockquote,alignleft,aligncenter,alignright,link,unlink,wp_more,spellchecker,fullscreen,wp_adv',
+				// The label above names the textarea of the Code mode, which the
+				// visual editor hides, so the visual editor is named on its own.
+				'aria_label'   => $multilify_label,
+				// The document inside the visual editor takes the panel's language
+				// rather than the admin's.
+				'wp_lang_attr' => $lang_code,
 			),
 		);
+
+		// Core sets every editor right to left in an RTL admin after these
+		// settings are read, so a German panel in an Arabic admin was written
+		// right to left. The direction is set again after core's filter, and
+		// the Code mode textarea gets the same language and direction. Both
+		// filters live only for this one editor.
+		$multilify_set_direction = static function ( $init ) use ( $multilify_dir ) {
+			$init['directionality'] = $multilify_dir;
+			return $init;
+		};
+		$multilify_tag_textarea  = static function ( $html ) use ( $lang_code, $multilify_dir ) {
+			return str_replace( '<textarea', '<textarea lang="' . esc_attr( $lang_code ) . '" dir="' . esc_attr( $multilify_dir ) . '"', $html );
+		};
+		add_filter( 'tiny_mce_before_init', $multilify_set_direction, 11 );
+		add_filter( 'the_editor', $multilify_tag_textarea );
 		wp_editor( $content, $multilify_editor_id, $multilify_settings );
+		remove_filter( 'tiny_mce_before_init', $multilify_set_direction, 11 );
+		remove_filter( 'the_editor', $multilify_tag_textarea );
 		?>
 	</div>
 </div>

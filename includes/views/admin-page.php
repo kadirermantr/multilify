@@ -20,8 +20,7 @@ $multilify_total = (int) $translatable;
 $multilify_done  = is_array( $progress ) ? $progress : array();
 $multilify_flags = is_array( $flag_choices ) ? $flag_choices : array();
 $multilify_host  = untrailingslashit( preg_replace( '#^https?://#', '', home_url() ) );
-// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-$multilify_tab   = isset( $_GET['tab'] ) && 'usage' === $_GET['tab'] ? 'usage' : 'languages';
+$multilify_tab   = isset( $_GET['tab'] ) && 'usage' === $_GET['tab'] ? 'usage' : 'languages'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only picks the view to show.
 $multilify_base  = admin_url( 'admin.php?page=multilify' );
 
 // One nonce for every form on the page, so the id _wpnonce is not repeated.
@@ -38,7 +37,7 @@ $multilify_nonce = '<input type="hidden" name="_wpnonce" value="' . esc_attr( wp
 		<p class="mfy-lede"><?php esc_html_e( 'Every language you add gets its own URL prefix and its own set of translation fields on each post and page.', 'multilify' ); ?></p>
 	</div>
 
-	<?php include __DIR__ . '/parts/notices.php'; ?>
+	<?php require __DIR__ . '/parts/notices.php'; ?>
 
 	<?php // The two views, linked the way core lists its own views ("All (13) | Mine (1)"). ?>
 	<ul class="subsubsub mfy-views">
@@ -79,12 +78,13 @@ $multilify_nonce = '<input type="hidden" name="_wpnonce" value="' . esc_attr( wp
 								$multilify_name       = '' !== trim( (string) $multilify_language['name'] ) ? $multilify_language['name'] : $multilify_code;
 								$multilify_count      = isset( $multilify_done[ $multilify_code ] ) ? (int) $multilify_done[ $multilify_code ] : 0;
 								$multilify_share      = $multilify_total > 0 ? min( 100, round( ( $multilify_count / $multilify_total ) * 100 ) ) : 0;
+								$multilify_lang       = $this->catalog_name_language( $multilify_code, $multilify_name );
 								?>
 								<tr>
 									<td class="mfy-td-lang">
 										<span class="mfy-lang">
 											<span class="mfy-lang__flag" aria-hidden="true"><?php echo esc_html( $multilify_language['flag'] ); ?></span>
-											<span class="mfy-lang__name"><?php echo esc_html( $multilify_name ); ?></span>
+											<span class="mfy-lang__name"<?php echo '' !== $multilify_lang ? ' lang="' . esc_attr( $multilify_lang ) . '"' : ''; ?>><?php echo esc_html( $multilify_name ); ?></span>
 											<?php if ( $multilify_is_default ) : ?>
 												<span class="mfy-badge"><?php esc_html_e( 'Default', 'multilify' ); ?></span>
 											<?php endif; ?>
@@ -165,6 +165,6 @@ $multilify_nonce = '<input type="hidden" name="_wpnonce" value="' . esc_attr( wp
 	}
 	?>
 
-	<?php include __DIR__ . '/parts/add-dialog.php'; ?>
-	<?php include __DIR__ . '/parts/confirm-dialog.php'; ?>
+	<?php require __DIR__ . '/parts/add-dialog.php'; ?>
+	<?php require __DIR__ . '/parts/confirm-dialog.php'; ?>
 </div>
