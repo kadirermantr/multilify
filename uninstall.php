@@ -34,6 +34,17 @@ function multilify_uninstall_site() {
 		);
 	} while ( $deleted > 0 );
 
+	// Translated term names and descriptions use the same prefix.
+	do {
+		$deleted = $wpdb->query(
+			$wpdb->prepare(
+				"DELETE FROM {$wpdb->termmeta} WHERE meta_key LIKE %s LIMIT %d",
+				$wpdb->esc_like( '_multilang_' ) . '%',
+				2000
+			)
+		);
+	} while ( $deleted > 0 );
+
 	// Drop the lookup index added by maybe_create_db_indexes().
 	$index_exists = $wpdb->get_var(
 		$wpdb->prepare(
@@ -60,6 +71,7 @@ function multilify_uninstall_site() {
 	delete_option( 'multilify_db_indexes_created' );
 	delete_option( 'multilify_flush_rewrite_rules' );
 	delete_option( 'multilify_version' );
+	delete_option( 'multilify_browser_redirect' );
 	// The flush flag was a transient before 1.5.0.
 	delete_transient( 'multilify_flush_rewrite_rules' );
 }
@@ -85,7 +97,11 @@ if ( is_multisite() ) {
 // still held them and a reinstall read the old translations back.
 if ( function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_group' ) ) {
 	// Called by name because the function arrived in WordPress 6.1 and the check above guards it.
-	$multilify_flushed = call_user_func( 'wp_cache_flush_group', 'post_meta' ) && call_user_func( 'wp_cache_flush_group', 'multilify' );
+	$multilify_flushed = true;
+
+	foreach ( array( 'post_meta', 'term_meta', 'multilify' ) as $multilify_group ) {
+		$multilify_flushed = call_user_func( 'wp_cache_flush_group', $multilify_group ) && $multilify_flushed;
+	}
 
 	// A cache that reports support can still refuse a group, such as one set as unflushable.
 	if ( ! $multilify_flushed ) {

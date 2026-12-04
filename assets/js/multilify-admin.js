@@ -96,6 +96,7 @@
         var $dialog = $('#multilify-confirm');
         var $page = $('#wpwrap');
         var pendingForm = null;
+        var pendingAction = null;
         var lastFocus = null;
 
         // The page behind an open dialog is made inert, which needs the dialog
@@ -119,6 +120,7 @@
             $dialog.attr('hidden', true);
             $page.removeAttr('inert');
             pendingForm = null;
+            pendingAction = null;
 
             if (lastFocus) {
                 $(lastFocus).trigger('focus');
@@ -126,8 +128,11 @@
             }
         }
 
-        function openDialog(form, languageName) {
+        // The words come from the form, or from the button when an action
+        // other than a form submit waits on the answer.
+        function openDialog(form, languageName, action) {
             pendingForm = form;
+            pendingAction = action || null;
 
             // A Delete inside a row menu is hidden with its menu, so focus
             // goes back to the button that opened the menu.
@@ -169,6 +174,14 @@
 
         $dialog.on('click', '[data-multilify-dialog-confirm]', function() {
             var form = pendingForm;
+            var action = pendingAction;
+
+            // An action stays on the page, so focus goes back to its button.
+            if (action) {
+                closeDialog();
+                action();
+                return;
+            }
 
             if (form) {
                 $dialog.attr('hidden', true);
@@ -185,8 +198,8 @@
             }
         });
 
-        // The editor screens load this file without the dialog, and an empty
-        // set has no hidden attribute to read.
+        // An editor without the translations box loads this file without the
+        // dialog, and an empty set has no hidden attribute to read.
         $(document).on('keydown', function(e) {
             if ($dialog.length && !$dialog.attr('hidden') && e.key === 'Escape') {
                 closeDialog();
@@ -224,7 +237,7 @@
         });
 
         // Edit a language in its dialog. Closing it any way but Save drops
-        // what was typed: the next opening shows the saved name and flag.
+        // what was typed: the next opening shows the saved values.
         $('.multilify-edit-toggle').on('click', function() {
             var dialog = document.getElementById('multilify-edit-' + $(this).data('code'));
 
@@ -236,10 +249,10 @@
 
         $('[data-multilify-edit]').each(function() {
             var dialog = this;
-            var $fields = $(dialog).find('input[name="lang_name"], input[name="lang_flag"]');
+            var $fields = $(dialog).find('input[name="lang_name"], input[name="lang_flag"], input[name="lang_site_title"], input[name="lang_tagline"]');
             var $save = $(dialog).find('[data-multilify-edit-save]');
 
-            // Save stays off until the name or the flag differs from what is saved.
+            // Save stays off until a field differs from what is saved.
             // The flag grid writes the field without an input event, so clicks count too.
             function updateSave() {
                 var dirty = $fields.toArray().some(function(field) {
@@ -396,6 +409,104 @@
             });
 
             markSelected($input.val());
+        });
+
+        // Copy original: one language's title, content and excerpt filled from
+        // the original as it stands in the editor, saved or not. The slug is
+        // left alone, it is the address.
+        function readOriginal() {
+            if (document.body.classList.contains('block-editor-page') && window.wp && window.wp.data && window.wp.data.select('core/editor')) {
+                var store = window.wp.data.select('core/editor');
+
+                return {
+                    title: store.getEditedPostAttribute('title') || '',
+                    content: store.getEditedPostContent() || '',
+                    excerpt: store.getEditedPostAttribute('excerpt') || ''
+                };
+            }
+
+            var main = window.tinymce && window.tinymce.get('content');
+            var content = $('#content').val() || '';
+
+            // The visual editor writes back to its textarea only on save, so it
+            // is read directly, the way it would save: without the paragraphs
+            // wpautop puts back on display.
+            if (main && main.initialized && !main.isHidden()) {
+                content = main.getContent();
+
+                if (main.getParam('wpautop') && window.wp && window.wp.editor && window.wp.editor.removep) {
+                    content = window.wp.editor.removep(content);
+                }
+            }
+
+            return {
+                title: $('#title').val() || '',
+                content: content,
+                excerpt: $('#excerpt').val() || ''
+            };
+        }
+
+        function visualEditor(id) {
+            var editor = window.tinymce && window.tinymce.get(id);
+
+            return (editor && editor.initialized && !editor.isHidden()) ? editor : null;
+        }
+
+        function panelHasText(code) {
+            var editor = visualEditor('multilang_content_' + code);
+            var content = editor ? editor.getContent() : $('#multilang_content_' + code).val();
+
+            return [$('#multilang_title_' + code).val(), content, $('#multilang_excerpt_' + code).val()].some(function(value) {
+                return value && '' !== String(value).trim();
+            });
+        }
+
+        function writeContent(id, content) {
+            var editor = visualEditor(id);
+
+            // wp.editor.autop() counts no HTML comment as a block tag, so the
+            // visual editor wrapped every <!-- wp:... --> line in a paragraph
+            // of its own and the saved translation no longer parsed as the
+            // original's blocks. Block markup goes in through the Code tab.
+            if (editor && /<!--\s*\/?wp:/.test(content) && window.switchEditors) {
+                window.switchEditors.go(id, 'html');
+                editor = null;
+            }
+
+            $('#' + id).val(content);
+
+            // load() reads the textarea the way the editor's first load did,
+            // wpautop included.
+            if (editor) {
+                editor.load();
+                editor.setDirty(true);
+            }
+        }
+
+        function copyOriginal(button) {
+            var code = button.getAttribute('data-multilify-copy-original');
+            var original = readOriginal();
+
+            $('#multilang_title_' + code).val(original.title);
+            $('#multilang_excerpt_' + code).val(original.excerpt);
+            writeContent('multilang_content_' + code, original.content);
+
+            if (window.wp && window.wp.a11y && window.wp.a11y.speak) {
+                window.wp.a11y.speak(button.getAttribute('data-copied') || '');
+            }
+        }
+
+        $('[data-multilify-copy-original]').on('click', function() {
+            var button = this;
+
+            if (!panelHasText(button.getAttribute('data-multilify-copy-original'))) {
+                copyOriginal(button);
+                return;
+            }
+
+            openDialog(button, '', function() {
+                copyOriginal(button);
+            });
         });
 
         // Auto-generate slug from title

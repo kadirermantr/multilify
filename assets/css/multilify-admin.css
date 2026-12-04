@@ -363,7 +363,21 @@
 	font-size: 14px;
 }
 
-.multilify-meta-box .multilify-field input[type="text"]:focus {
+/* The excerpt field; the content editor's own textarea is not .widefat. */
+.multilify-meta-box .multilify-field textarea.widefat {
+	padding: 8px 10px;
+	border: 1px solid #8c8f94;
+	border-radius: 4px;
+	font-size: 14px;
+	line-height: 1.5;
+}
+
+.multilify-meta-box .multilify-copy-original {
+	margin: 0 0 16px;
+}
+
+.multilify-meta-box .multilify-field input[type="text"]:focus,
+.multilify-meta-box .multilify-field textarea.widefat:focus {
 	border-color: var( --wp-admin-theme-color, #2271b1 );
 	box-shadow: 0 0 0 1px var( --wp-admin-theme-color, #2271b1 );
 	outline: 2px solid transparent;
