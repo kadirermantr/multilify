@@ -80,3 +80,12 @@ if ( is_multisite() ) {
 } else {
 	multilify_uninstall_site();
 }
+
+// The rows went with SQL, past the meta cache, so a persistent object cache
+// still held them and a reinstall read the old translations back.
+if ( function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_group' ) ) {
+	wp_cache_flush_group( 'post_meta' );
+	wp_cache_flush_group( 'multilify' );
+} else {
+	wp_cache_flush();
+}

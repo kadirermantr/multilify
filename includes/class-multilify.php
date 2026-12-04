@@ -68,21 +68,12 @@ class Multilify {
 		add_action( 'add_meta_boxes', array( $this, 'add_translation_meta_boxes' ), 10, 2 );
 		add_action( 'save_post', array( $this, 'save_translation_meta' ) );
 
-		// Cached routes belong to a published entry, so they have to go when one
-		// stops being published or leaves altogether.
-		add_action( 'transition_post_status', array( $this, 'forget_translated_routes' ), 10, 3 );
-		add_action( 'before_delete_post', array( $this, 'forget_routes_for_post' ) );
-		// A rename is not a status change, so it needs its own hook.
-		add_action( 'post_updated', array( $this, 'forget_renamed_slug' ), 10, 3 );
-		// A translation written past the meta boxes, by WP-CLI, an importer or
-		// another plugin, still has to drop the routes it changes.
-		add_action( 'update_post_meta', array( $this, 'forget_meta_route_before_update' ), 10, 3 );
-		add_action( 'added_post_meta', array( $this, 'forget_meta_route' ), 10, 4 );
-		add_action( 'updated_post_meta', array( $this, 'forget_meta_route' ), 10, 4 );
-		add_action( 'deleted_post_meta', array( $this, 'forget_meta_route' ), 10, 4 );
-		// delete_post_meta() without a value hands deleted_post_meta an empty
-		// one, so the slug is read while it is still stored.
-		add_action( 'delete_post_meta', array( $this, 'forget_meta_route_before_update' ), 10, 3 );
+		// Cached routes and figures are keyed to a timestamp (see cache_key()),
+		// which a translation written by any path moves on: the meta boxes,
+		// WP-CLI, an importer or delete_post_meta_by_key().
+		add_action( 'added_post_meta', array( $this, 'forget_translation_meta' ), 10, 3 );
+		add_action( 'updated_post_meta', array( $this, 'forget_translation_meta' ), 10, 3 );
+		add_action( 'deleted_post_meta', array( $this, 'forget_translation_meta' ), 10, 3 );
 
 		// Frontend hooks.
 		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_frontend_assets' ) );
@@ -624,16 +615,10 @@ class Multilify {
 			$this->request_rewrite_flush();
 		}
 
-		// The settings page reads completion per language, so a changed list
-		// invalidates the figures it was holding, and a language that comes
-		// back within the hour must not inherit the sitemap it had before.
+		// Completion figures, sitemaps and routes all depend on the language
+		// list, and a language that comes back must not inherit what it had.
 		if ( '' === $error ) {
-			wp_cache_delete( 'translation_progress', 'multilify' );
-			wp_cache_delete( 'translatable_total', 'multilify' );
-
-			if ( isset( $_POST['lang_code'] ) ) {
-				wp_cache_delete( 'sitemap_ids_' . sanitize_key( wp_unslash( $_POST['lang_code'] ) ), 'multilify' );
-			}
+			$this->forget_cached();
 		}
 
 		// Redirect to prevent form resubmission.
@@ -785,7 +770,8 @@ class Multilify {
 	 * @return int Number of translatable entries.
 	 */
 	public function count_translatable_entries() {
-		$cached = wp_cache_get( 'translatable_total', 'multilify' );
+		$cache_key = $this->cache_key( 'translatable_total' );
+		$cached    = wp_cache_get( $cache_key, 'multilify' );
 
 		if ( false !== $cached ) {
 			return (int) $cached;
@@ -801,16 +787,17 @@ class Multilify {
 			}
 		}
 
-		wp_cache_set( 'translatable_total', $total, 'multilify', 5 * MINUTE_IN_SECONDS );
+		wp_cache_set( $cache_key, $total, 'multilify', 5 * MINUTE_IN_SECONDS );
 
 		return $total;
 	}
 
 	/**
-	 * Count how many entries carry a title translation per language.
+	 * Count how many entries are translated per language.
 	 *
 	 * Gives the settings page a real completion figure instead of asking the
-	 * user to open every post to find out.
+	 * user to open every post to find out. Translated means what it means
+	 * everywhere else: a title or content of its own (has_translated_text()).
 	 *
 	 * @param array $languages Languages to report on.
 	 * @return array Map of language code to translated entry count.
@@ -818,7 +805,8 @@ class Multilify {
 	public function get_translation_progress( $languages ) {
 		global $wpdb;
 
-		$cached = wp_cache_get( 'translation_progress', 'multilify' );
+		$cache_key = $this->cache_key( 'translation_progress' );
+		$cached    = wp_cache_get( $cache_key, 'multilify' );
 
 		if ( is_array( $cached ) ) {
 			return $cached;
@@ -834,28 +822,29 @@ class Multilify {
 		$placeholders = implode( ', ', array_fill( 0, count( $post_types ), '%s' ) );
 
 		foreach ( $languages as $language ) {
-			$meta_key = '_multilang_title_' . $language['code'];
+			$query_args = array_merge( array( '_multilang_title_' . $language['code'], '_multilang_content_' . $language['code'] ), $post_types );
 
 			// A per-language count over indexed meta; cached for five minutes.
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			// The type placeholders are built above, one %s per type.
+			// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber
 			$count = $wpdb->get_var(
-				// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 				$wpdb->prepare(
-					"SELECT COUNT(1)
+					"SELECT COUNT(DISTINCT p.ID)
 					FROM {$wpdb->postmeta} pm
 					INNER JOIN {$wpdb->posts} p ON pm.post_id = p.ID
-					WHERE pm.meta_key = %s
-					AND pm.meta_value <> ''
+					WHERE pm.meta_key IN ( %s, %s )
+					AND TRIM(pm.meta_value) <> ''
 					AND p.post_status = 'publish'
 					AND p.post_type IN ( {$placeholders} )",
-					array_merge( array( $meta_key ), $post_types )
+					$query_args
 				)
 			);
+			// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber
 
 			$progress[ $language['code'] ] = (int) $count;
 		}
 
-		wp_cache_set( 'translation_progress', $progress, 'multilify', 5 * MINUTE_IN_SECONDS );
+		wp_cache_set( $cache_key, $progress, 'multilify', 5 * MINUTE_IN_SECONDS );
 
 		return $progress;
 	}
@@ -957,7 +946,7 @@ class Multilify {
 			}
 
 			$name       = '' !== trim( (string) $language['name'] ) ? $language['name'] : $language['code'];
-			$translated = $this->has_translation( $post_id, $language['code'] );
+			$translated = $this->has_translated_text( $post_id, $language['code'] );
 
 			if ( $translated ) {
 				/* translators: %s: language name. */
@@ -976,23 +965,6 @@ class Multilify {
 		}
 
 		echo '</ul>';
-	}
-
-	/**
-	 * Whether an entry carries anything at all in a language.
-	 *
-	 * @param int    $post_id Entry to check.
-	 * @param string $code    Language code.
-	 * @return bool
-	 */
-	private function has_translation( $post_id, $code ) {
-		foreach ( array( 'title', 'content', 'slug' ) as $field ) {
-			if ( '' !== trim( (string) get_post_meta( $post_id, '_multilang_' . $field . '_' . $code, true ) ) ) {
-				return true;
-			}
-		}
-
-		return false;
 	}
 
 	/**
@@ -1063,15 +1035,8 @@ class Multilify {
 
 		$languages = $this->get_languages();
 
-		// The settings page reports completion from these counts.
-		wp_cache_delete( 'translation_progress', 'multilify' );
-		wp_cache_delete( 'translatable_total', 'multilify' );
-
 		foreach ( $languages as $language ) {
 			$lang_code = $language['code'];
-
-			// The sitemap lists the entries that have text in a language.
-			wp_cache_delete( 'sitemap_ids_' . $lang_code, 'multilify' );
 
 			// Verify nonce.
 			if ( ! isset( $_POST[ 'multilify_nonce_' . $lang_code ] ) ||
@@ -1160,141 +1125,57 @@ class Multilify {
 	}
 
 	/**
-	 * Drop the cached routes of an entry whose status changed.
+	 * Key a cached value to the current state of the site's entries.
 	 *
-	 * The slug lookup only answers for published and private entries and caches misses for
-	 * an hour, so an entry that is trashed, restored or published has to forget
-	 * its routes or a persistent object cache keeps serving the old answer.
+	 * A write that can change an answer moves a timestamp on instead of
+	 * deleting the keys it knows about, so nothing written past the plugin's
+	 * own hooks can leave a stale route behind: a rename while the plugin was
+	 * inactive, delete_post_meta_by_key() or an uninstall and reinstall.
+	 * WordPress moves the posts timestamp on every change to an entry, which
+	 * covers renames, trash, status, type and password changes.
 	 *
-	 * @param string  $new_status Status the entry moved to.
-	 * @param string  $old_status Status the entry came from.
-	 * @param WP_Post $post       Entry being transitioned.
+	 * @param string $key Cache key.
+	 * @return string Key that changes whenever the answer may have changed.
 	 */
-	public function forget_translated_routes( $new_status, $old_status, $post ) {
-		if ( $new_status === $old_status ) {
-			return;
-		}
-
-		$this->forget_routes_for_post( $post );
+	public function cache_key( $key ) {
+		return $key . ':' . wp_cache_get_last_changed( 'multilify' ) . ':' . wp_cache_get_last_changed( 'posts' );
 	}
 
 	/**
-	 * Drop the cached ownership of both addresses when an entry is renamed.
-	 *
-	 * Whether a real entry already lives at an address is cached, and a rename
-	 * changes that answer for two addresses at once: the one the entry leaves
-	 * and the one it takes. Neither is a status change, so nothing else clears
-	 * them. Against a persistent object cache the stale answer stands for an
-	 * hour, and an entry whose own translated slug is the freed address returns
-	 * a 404 for that hour.
-	 *
-	 * @param int     $post_id     Entry being updated. Unused; both posts carry it.
-	 * @param WP_Post $post_after  Entry as it now is.
-	 * @param WP_Post $post_before Entry as it was.
+	 * Invalidate every value the plugin keeps in the object cache.
 	 */
-	public function forget_renamed_slug( $post_id, $post_after, $post_before ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Signature set by the post_updated action.
-		if ( ! $post_after instanceof WP_Post || ! $post_before instanceof WP_Post ) {
-			return;
-		}
-
-		if ( $post_after->post_name === $post_before->post_name ) {
-			return;
-		}
-
-		foreach ( array( $post_before->post_name, $post_after->post_name ) as $slug ) {
-			if ( '' !== (string) $slug ) {
-				wp_cache_delete( $this->own_slug_cache_key( $slug ), 'multilify' );
-			}
-		}
-
-		// The lookup rows of the entry's translated slugs carry its post_name
-		// too, and a rename made through Quick Edit, the REST API or WP-CLI
-		// never posts the meta boxes that would have cleared them.
-		$this->forget_routes_for_post( $post_after );
+	public function forget_cached() {
+		wp_cache_set( 'last_changed', microtime(), 'multilify' );
 	}
 
 	/**
-	 * Drop the routes a translation meta value held before it is overwritten.
+	 * Invalidate the cache when a translation is written, by any path.
 	 *
-	 * @param int    $meta_id  Row being updated. Unused; the key and entry name the route.
-	 * @param int    $post_id  Entry the meta belongs to.
-	 * @param string $meta_key Meta key being updated.
+	 * @param int|array $meta_ids Rows affected. Unused.
+	 * @param int       $post_id  Entry the meta belongs to. Unused.
+	 * @param string    $meta_key Meta key written or deleted.
 	 */
-	public function forget_meta_route_before_update( $meta_id, $post_id, $meta_key ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Signature set by the update_post_meta action.
-		$this->forget_meta_route( $meta_id, $post_id, $meta_key, get_post_meta( $post_id, $meta_key, true ) );
+	public function forget_translation_meta( $meta_ids, $post_id, $meta_key ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed -- Signature set by the post meta actions.
+		if ( 0 === strpos( (string) $meta_key, '_multilang_' ) ) {
+			$this->forget_cached();
+		}
 	}
 
 	/**
-	 * Drop the cached routes and figures a translation meta value stands for.
+	 * Read one field of an entry's translation.
 	 *
-	 * Every write path reaches here, the meta boxes included, so a slug changed
-	 * by WP-CLI or an importer stops resolving the moment it changes rather
-	 * than an hour later.
+	 * A value of nothing but whitespace counts as no translation: shown, it
+	 * blanked the title or the whole page.
 	 *
-	 * @param int|array $meta_ids   Row or rows affected. Unused; the key and entry name the route.
-	 * @param int       $post_id    Entry the meta belongs to.
-	 * @param string    $meta_key   Meta key written or deleted.
-	 * @param mixed     $meta_value Value written, or the value just deleted.
+	 * @param int    $post_id Entry.
+	 * @param string $field   Field name: title, content or slug.
+	 * @param string $lang    Language code.
+	 * @return string Stored value, or an empty string when there is none.
 	 */
-	public function forget_meta_route( $meta_ids, $post_id, $meta_key, $meta_value = '' ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Signature set by the post meta actions.
-		if ( ! preg_match( '/^_multilang_(title|content|slug)_([a-z]{2,5})$/', (string) $meta_key, $parts ) ) {
-			return;
-		}
+	public function get_translation( $post_id, $field, $lang ) {
+		$value = get_post_meta( $post_id, '_multilang_' . $field . '_' . $lang, true );
 
-		$lang = $parts[2];
-
-		if ( 'slug' === $parts[1] && is_scalar( $meta_value ) && '' !== (string) $meta_value ) {
-			wp_cache_delete( 'multilang_slug_' . md5( $lang . '_' . $meta_value ), 'multilify' );
-		}
-
-		// Text in a language puts the entry in that language's sitemap, and
-		// the settings page counts entries with a title.
-		wp_cache_delete( 'sitemap_ids_' . $lang, 'multilify' );
-		wp_cache_delete( 'translation_progress', 'multilify' );
-		wp_cache_delete( 'translatable_total', 'multilify' );
-	}
-
-	/**
-	 * Cache key holding whether an entry answers to an address under its own name.
-	 *
-	 * @param string $slug Slug the key is for.
-	 * @return string Cache key.
-	 */
-	private function own_slug_cache_key( $slug ) {
-		return 'multilify_own_slug_' . md5( (string) $slug );
-	}
-
-	/**
-	 * Drop every cached route an entry answers to.
-	 *
-	 * @param int|WP_Post $post Entry, or its ID.
-	 */
-	public function forget_routes_for_post( $post ) {
-		$post = get_post( $post );
-
-		if ( ! $post instanceof WP_Post ) {
-			return;
-		}
-
-		if ( '' !== (string) $post->post_name ) {
-			wp_cache_delete( $this->own_slug_cache_key( $post->post_name ), 'multilify' );
-		}
-
-		foreach ( $this->get_languages() as $language ) {
-			$slug = (string) get_post_meta( $post->ID, '_multilang_slug_' . $language['code'], true );
-
-			if ( '' !== $slug ) {
-				wp_cache_delete( 'multilang_slug_' . md5( $language['code'] . '_' . $slug ), 'multilify' );
-			}
-
-			// The sitemap lists published entries, so one that was trashed,
-			// restored or deleted changes the list for every language.
-			wp_cache_delete( 'sitemap_ids_' . $language['code'], 'multilify' );
-		}
-
-		// The settings page reports completion from these counts.
-		wp_cache_delete( 'translation_progress', 'multilify' );
-		wp_cache_delete( 'translatable_total', 'multilify' );
+		return is_string( $value ) && '' !== trim( $value ) ? $value : '';
 	}
 
 	/**
@@ -1892,7 +1773,7 @@ class Multilify {
 			return false;
 		}
 
-		$cache_key = $this->own_slug_cache_key( $slug );
+		$cache_key = $this->cache_key( 'own_slug_' . md5( $slug ) );
 		$cached    = wp_cache_get( $cache_key, 'multilify' );
 
 		if ( false === $cached ) {
@@ -1924,7 +1805,7 @@ class Multilify {
 	private function lookup_translated_slug( $lang, $slug ) {
 		global $wpdb;
 
-		$cache_key   = 'multilang_slug_' . md5( $lang . '_' . $slug );
+		$cache_key   = $this->cache_key( 'slug_' . md5( $lang . '_' . $slug ) );
 		$cached_data = wp_cache_get( $cache_key, 'multilify' );
 
 		if ( false === $cached_data ) {
@@ -3016,6 +2897,28 @@ class Multilify {
 	}
 
 	/**
+	 * Whether a language is written from right to left.
+	 *
+	 * The direction belongs to the language, not to the locale WordPress runs
+	 * in: Arabic added without its language pack falls back to the site locale,
+	 * and is_rtl() then answers for that locale instead.
+	 *
+	 * @param string $lang_code Multilify language code.
+	 * @return bool
+	 */
+	public function is_rtl_language( $lang_code ) {
+		$rtl_codes = array( 'ar', 'arc', 'ary', 'azb', 'ckb', 'dv', 'fa', 'haz', 'he', 'nqo', 'ps', 'rhg', 'sd', 'skr', 'ug', 'ur', 'yi' );
+
+		/**
+		 * Filter whether a language is written from right to left.
+		 *
+		 * @param bool   $is_rtl    Whether the code is one of the known right-to-left languages.
+		 * @param string $lang_code Multilify language code.
+		 */
+		return (bool) apply_filters( 'multilify_is_rtl', in_array( $lang_code, $rtl_codes, true ), $lang_code );
+	}
+
+	/**
 	 * Build the front-end URL of the current entry in a given language.
 	 *
 	 * Used by both the switcher and the hreflang tags so the two can never
@@ -3137,13 +3040,7 @@ class Multilify {
 	 * @return bool
 	 */
 	private function has_translated_text( $post_id, $code ) {
-		foreach ( array( 'title', 'content' ) as $field ) {
-			if ( '' !== trim( (string) get_post_meta( $post_id, '_multilang_' . $field . '_' . $code, true ) ) ) {
-				return true;
-			}
-		}
-
-		return false;
+		return '' !== $this->get_translation( $post_id, 'title', $code ) || '' !== $this->get_translation( $post_id, 'content', $code );
 	}
 
 	/**

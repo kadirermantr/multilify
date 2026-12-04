@@ -23,7 +23,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			$multilify_label  = '' !== trim( (string) $multilify_language['name'] ) ? $multilify_language['name'] : $multilify_code;
 			$multilify_is_on  = ( $multilify_code === $active );
 			$multilify_is_def = ( $multilify_code === $default );
-			$multilify_done   = ! $multilify_is_def && $this->has_translation( $post->ID, $multilify_code );
+			$multilify_done   = ! $multilify_is_def && $this->has_translated_text( $post->ID, $multilify_code );
 			?>
 			<button type="button" role="tab" class="mfy-tr__tab"
 					id="mfy-tab-<?php echo esc_attr( $multilify_code ); ?>"

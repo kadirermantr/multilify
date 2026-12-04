@@ -115,15 +115,18 @@ class Multilify_Sitemaps extends WP_Sitemaps_Provider {
 	private function entry_ids( $lang, $offset, $limit ) {
 		global $wpdb;
 
-		$cache_key = 'sitemap_ids_' . $lang;
-		$ids       = wp_cache_get( $cache_key, 'multilify' );
+		// The list depends on which types are translated, and that comes from
+		// a filter no write ever announces.
+		$post_types = $this->plugin->get_translatable_post_types();
+		$cache_key  = $this->plugin->cache_key( 'sitemap_ids_' . $lang . '_' . md5( implode( ',', $post_types ) ) );
+		$ids        = wp_cache_get( $cache_key, 'multilify' );
 
 		if ( ! is_array( $ids ) ) {
 			$ids = array();
 
 			// Only the types this plugin translates have an address under a
 			// prefix. One query per type keeps every value a prepared one.
-			foreach ( $this->plugin->get_translatable_post_types() as $post_type ) {
+			foreach ( $post_types as $post_type ) {
 				// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery
 				// phpcs:disable WordPress.DB.DirectDatabaseQuery.NoCaching
 				$found = $wpdb->get_col(
@@ -132,7 +135,7 @@ class Multilify_Sitemaps extends WP_Sitemaps_Provider {
 						FROM {$wpdb->posts} p
 						INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID
 						WHERE pm.meta_key IN ( %s, %s )
-						AND pm.meta_value <> ''
+						AND TRIM(pm.meta_value) <> ''
 						AND p.post_status = 'publish'
 						AND p.post_password = ''
 						AND p.post_type = %s",

@@ -118,6 +118,10 @@ function multilify_activate_site() {
 
 	$multilify->maybe_create_db_indexes();
 	update_option( 'multilify_version', MULTILIFY_VERSION, true );
+
+	// Entries renamed while the plugin was off left routes in a persistent
+	// object cache that pointed at their old addresses.
+	$multilify->forget_cached();
 }
 
 /**
