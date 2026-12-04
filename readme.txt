@@ -4,7 +4,7 @@ Tags: multilingual, translation, language, i18n, localization
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.8.2
+Stable tag: 1.9.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -23,7 +23,8 @@ Multilify keeps every translation inside the post it translates. There is no cop
 * A slug of its own for every language, nested pages included
 * hreflang tags with x-default, a `lang` attribute that follows the page, and a sitemap for each language
 * One Translations box on the post, in the block and the classic editor, with a title, slug and content for each language
-* A language switcher as a shortcode, `[multilify_switcher]`, or a template tag
+* A language switcher as a block, a shortcode, `[multilify_switcher]`, or a template tag
+* Category, tag, author and date archives under each language prefix, with translatable term names, excerpts and a site title for each language
 * No outbound requests, no account and no pro tier
 
 = Learn more =
@@ -67,6 +68,32 @@ On [multilify.com](https://multilify.com/en/faq): addresses, search engines, cac
 
 == Changelog ==
 
+= 1.9.0 =
+New
+* A Language Switcher block for the block editor, the Site Editor and widget areas, with options for flags and names
+* Category, tag, author and date archives now have an address under each language prefix, and the links the site prints to them carry it
+* Term names and descriptions can be translated on the term screens
+* Excerpts can be translated, with a Copy original button in the Translations box
+* On WordPress 6.4 and newer, revisions keep and restore the translations
+* A site title and tagline for each language
+* A setting on the Languages screen for the browser language redirect at the site root
+* A Site Health test for plain permalinks and a suggested text for the privacy policy
+* Yoast SEO, Rank Math, SEOPress, All in One SEO, Slim SEO and The SEO Framework: canonical addresses, titles, descriptions and breadcrumbs of a translated page follow its language, and the language sitemaps stay available where the plugin allows
+* Page caches no longer store the redirect at the site root, and WooCommerce's shop under a language prefix is the product archive, with translated product names in its structured data and cart
+
+Fixes
+* Translated titles and content lost backslashes and percent signs such as `%50`, and an administrator's iframe or script was removed from a translation
+* A page number, `<!--more-->` and `<!--nextpage-->` in a translation are respected, and a comment posted on a translated page returns to it
+* The posts page has pages of its own in each language, and reserved words, language codes and addresses of other entries can no longer be taken as a translated slug
+* An address a translation used to have now redirects to its current one
+* Links, canonicals and redirects follow the permalink structure, including a missing trailing slash and a front such as `/blog/`
+* The browser language redirect no longer drops the query string or answers POST requests
+* Cached routes no longer outlive a rename, a post type change, a deactivation or an uninstall
+* A language name with a quotation mark broke the visual editors on the edit screen
+* Navigation links, the Page List block, language sitemaps, the language home and the document title of a translated front page follow the language being viewed
+* The language homes and the right-to-left languages declare their direction and alternates correctly
+* Keyboard and screen reader fixes on the Languages screen
+
 = 1.8.2 =
 Fixes
 * Canceling the delete confirmation on the Languages screen left keyboard focus at the top of the page. It now returns to the row's More actions button
@@ -88,6 +115,9 @@ Admin
 Earlier versions are listed in the [release notes](https://multilify.com/en/releases).
 
 == Upgrade Notice ==
+
+= 1.9.0 =
+Adds a language switcher block, archives under each language prefix, translatable excerpts and terms, and fixes for addresses, slugs, canonicals and caching. Nothing to do after updating.
 
 = 1.8.2 =
 Fixes keyboard focus after canceling a delete and an Escape key side effect in the editor. Coming from 1.7: 1.8.0 redesigned the Languages screen and moved translations into one tabbed box. Nothing to do after updating.

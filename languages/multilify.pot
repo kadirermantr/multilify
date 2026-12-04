@@ -2,21 +2,20 @@
 # This file is distributed under the GPL v2 or later.
 msgid ""
 msgstr ""
-"Project-Id-Version: Multilify 1.7.1\n"
+"Project-Id-Version: Multilify 1.8.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/multilify\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-10-30T14:25:12+00:00\n"
+"POT-Creation-Date: 2026-12-04T00:00:00+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"X-Generator: WP-CLI 2.12.0\n"
+"X-Generator: xgettext\n"
 "X-Domain: multilify\n"
 
 #. Plugin Name of the plugin
 #: multilify.php
-#: includes/class-multilify.php:281
 msgid "Multilify"
 msgstr ""
 
@@ -27,7 +26,10 @@ msgstr ""
 
 #. Description of the plugin
 #: multilify.php
-msgid "A powerful multilingual content management system for WordPress. Supports unlimited languages with custom slugs, SEO optimization, and performance caching."
+msgid ""
+"A powerful multilingual content management system for WordPress. Supports "
+"unlimited languages with custom slugs, SEO optimization, and performance "
+"caching."
 msgstr ""
 
 #. Author of the plugin
@@ -40,83 +42,150 @@ msgstr ""
 msgid "https://kadirerman.com"
 msgstr ""
 
-#: includes/class-multilify.php:280
+#: multilify.php:191
+msgid "Settings"
+msgstr ""
+
+#: includes/class-multilify.php:352
 msgid "Multilify - Language Management"
 msgstr ""
 
 #. translators: %s: language name.
-#: includes/class-multilify.php:326
+#: includes/class-multilify.php:398
 #, php-format
 msgid "Delete %s?"
 msgstr ""
 
-#: includes/class-multilify.php:327
+#: includes/class-multilify.php:399
 msgid "Copied"
 msgstr ""
 
-#: includes/class-multilify.php:328
+#: includes/class-multilify.php:400
 msgid "Press Ctrl+C to copy"
 msgstr ""
 
-#: includes/class-multilify.php:873
-#: includes/views/translations-box.php:19
+#. translators: %d: number of languages the search matches.
+#: includes/class-multilify.php:403
+#, php-format
+msgid "Matching languages: %d"
+msgstr ""
+
+#: includes/class-multilify.php:978 includes/views/translations-box.php:19
 msgid "Translations"
 msgstr ""
 
-#: includes/class-multilify.php:907
-#: includes/views/admin-page.php:32
-#: includes/views/admin-page.php:47
-#: includes/views/parts/add-dialog.php:39
+#: includes/class-multilify.php:1012 includes/views/admin-page.php:31
+#: includes/views/admin-page.php:46 includes/views/parts/add-dialog.php:48
 msgid "Languages"
 msgstr ""
 
 #. translators: %s: language name.
-#: includes/class-multilify.php:954
+#: includes/class-multilify.php:1059
 #, php-format
 msgid "%s: translated"
 msgstr ""
 
 #. translators: %s: language name.
-#: includes/class-multilify.php:957
+#: includes/class-multilify.php:1062
 #, php-format
 msgid "%s: not translated"
 msgstr ""
 
-#: includes/class-multilify.php:2614
+#. translators: %s: Language name, e.g. Deutsch.
+#: includes/class-multilify.php:3277
+#, php-format
+msgid "Name in %s"
+msgstr ""
+
+#. translators: %s: Language name, e.g. Deutsch.
+#: includes/class-multilify.php:3282
+#, php-format
+msgid "Description in %s"
+msgstr ""
+
+#. translators: %s: Protected post title.
+#: includes/class-multilify.php:3481
+#, php-format
+msgid "Protected: %s"
+msgstr ""
+
+#. translators: %s: Private post title.
+#: includes/class-multilify.php:3489
+#, php-format
+msgid "Private: %s"
+msgstr ""
+
+#: includes/class-multilify.php:3954
 msgid "Language switcher"
 msgstr ""
 
-#: includes/views/admin-page.php:33
-#: includes/views/parts/add-dialog.php:31
+#: includes/class-multilify.php:4188
+msgid ""
+"When a visitor picks a language from the language switcher, Multilify sets a "
+"cookie named multilify_language for one year. It holds only the code of the "
+"chosen language, such as de. Multilify sends no data anywhere."
+msgstr ""
+
+#: includes/class-multilify.php:4201
+msgid "Language addresses"
+msgstr ""
+
+#: includes/class-multilify.php:4219
+msgid "Language addresses are available"
+msgstr ""
+
+#: includes/class-multilify.php:4225
+msgid ""
+"Each language has its own address prefix, such as /de/, which your permalink "
+"settings support."
+msgstr ""
+
+#: includes/class-multilify.php:4234
+msgid "Language addresses need pretty permalinks"
+msgstr ""
+
+#: includes/class-multilify.php:4237
+msgid ""
+"Your site uses plain permalinks, which have no place for a language prefix "
+"such as /de/. Visitors only ever see the default language until you choose "
+"another permalink structure."
+msgstr ""
+
+#: includes/class-multilify.php:4241
+msgid "Choose a permalink structure"
+msgstr ""
+
+#: includes/views/admin-page.php:32 includes/views/parts/add-dialog.php:40
 msgid "Add a language"
 msgstr ""
 
-#: includes/views/admin-page.php:38
-msgid "Every language you add gets its own URL prefix and its own set of translation fields on each post and page."
+#: includes/views/admin-page.php:37
+msgid ""
+"Every language you add gets its own URL prefix and its own set of "
+"translation fields on each post and page."
 msgstr ""
 
-#: includes/views/admin-page.php:53
+#: includes/views/admin-page.php:52
 msgid "How translating works"
 msgstr ""
 
-#: includes/views/admin-page.php:63
+#: includes/views/admin-page.php:62
 msgid "No languages yet. Add one to start translating."
 msgstr ""
 
-#: includes/views/admin-page.php:68
-#: includes/views/parts/add-dialog.php:53
+#: includes/views/admin-page.php:67 includes/views/parts/add-dialog.php:62
 msgid "Language"
 msgstr ""
 
-#: includes/views/admin-page.php:69
+#: includes/views/admin-page.php:68
 msgid "Address"
 msgstr ""
 
-#: includes/views/admin-page.php:70
+#: includes/views/admin-page.php:69
 msgid "Translated"
 msgstr ""
 
-#: includes/views/admin-page.php:71
+#: includes/views/admin-page.php:70
 msgid "Actions"
 msgstr ""
 
@@ -124,8 +193,7 @@ msgstr ""
 msgid "Default"
 msgstr ""
 
-#: includes/views/admin-page.php:96
-#: includes/views/translations-box.php:38
+#: includes/views/admin-page.php:96 includes/views/translations-box.php:39
 msgid "Original"
 msgstr ""
 
@@ -138,160 +206,231 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %s: language name.
-#: includes/views/admin-page.php:117
-#: includes/views/parts/edit-form.php:33
+#: includes/views/admin-page.php:117 includes/views/parts/edit-form.php:33
 #, php-format
 msgid "Edit %s"
 msgstr ""
 
-#. translators: %s: language name.
 #: includes/views/admin-page.php:118
 msgid "Edit"
 msgstr ""
 
-#: includes/views/admin-page.php:138
-#: includes/views/parts/guide.php:32
+#: includes/views/admin-page.php:138 includes/views/parts/guide.php:32
 msgid "Show the language switcher"
 msgstr ""
 
-#: includes/views/admin-page.php:139
-#: includes/views/parts/guide.php:33
+#: includes/views/admin-page.php:139 includes/views/parts/guide.php:33
 msgid "Drop the shortcode into any post, page or block:"
 msgstr ""
 
 #. translators: %s: the snippet the button copies.
-#: includes/views/admin-page.php:143
-#: includes/views/parts/guide.php:37
+#: includes/views/admin-page.php:143 includes/views/parts/guide.php:37
 #: includes/views/parts/guide.php:46
 #, php-format
 msgid "Copy %s"
 msgstr ""
 
-#. translators: %s: the snippet the button copies.
-#: includes/views/admin-page.php:144
-#: includes/views/parts/guide.php:38
+#: includes/views/admin-page.php:144 includes/views/parts/guide.php:38
 #: includes/views/parts/guide.php:47
 msgid "Copy"
 msgstr ""
 
-#: includes/views/admin-page.php:150
-#: includes/views/parts/guide.php:63
+#: includes/views/admin-page.php:150 includes/views/parts/guide.php:63
 msgid "Search engines"
 msgstr ""
 
-#: includes/views/admin-page.php:151
-#: includes/views/parts/guide.php:64
-msgid "Multilify adds hreflang tags to each entry and to the homepage so search engines know which languages an entry exists in, and sets the page language so screen readers pronounce it correctly."
+#: includes/views/admin-page.php:151 includes/views/parts/guide.php:64
+msgid ""
+"Multilify adds hreflang tags to each entry and to the homepage so search "
+"engines know which languages an entry exists in, and sets the page language "
+"so screen readers pronounce it correctly."
 msgstr ""
 
-#: includes/views/meta-box.php:16
-msgid "Anything filled in here replaces the entry's own title, content or address in the default language. Leave a field empty to keep the original."
+#: includes/views/translations-box.php:41
+msgid "translated"
 msgstr ""
 
-#: includes/views/meta-box.php:18
-msgid "Enter content for this language. If left empty, the default language content will be displayed."
+#: includes/views/translations-box.php:43
+msgid "Not translated"
+msgstr ""
+
+#: includes/views/meta-box.php:22
+msgid ""
+"Anything filled in here replaces the entry's own title, content or address "
+"in the default language. Leave a field empty to keep the original."
 msgstr ""
 
 #: includes/views/meta-box.php:24
-msgid "Title"
+msgid ""
+"Enter content for this language. If left empty, the default language content "
+"will be displayed."
 msgstr ""
 
-#: includes/views/meta-box.php:31
-msgid "Enter title in this language..."
+#. translators: %s: language name.
+#: includes/views/meta-box.php:35
+#, php-format
+msgid "Replace the %s translation?"
 msgstr ""
 
-#: includes/views/meta-box.php:36
-msgid "Slug (URL)"
+#. translators: %s: language name.
+#: includes/views/meta-box.php:37
+#, php-format
+msgid "Original copied into the %s fields."
 msgstr ""
 
 #: includes/views/meta-box.php:43
+msgid ""
+"Its title, content and excerpt are overwritten with the original as it is in "
+"the editor now. The slug stays. Nothing is stored until the entry is saved."
+msgstr ""
+
+#: includes/views/meta-box.php:44
+msgid "Keep translation"
+msgstr ""
+
+#: includes/views/meta-box.php:45 includes/views/meta-box.php:47
+msgid "Copy original"
+msgstr ""
+
+#: includes/views/meta-box.php:54
+msgid "Title"
+msgstr ""
+
+#: includes/views/meta-box.php:63
+msgid "Enter title in this language..."
+msgstr ""
+
+#: includes/views/meta-box.php:68
+msgid "Slug (URL)"
+msgstr ""
+
+#: includes/views/meta-box.php:77
 msgid "example-page, beispiel-seite, ornek-sayfa..."
 msgstr ""
 
-#: includes/views/meta-box.php:46
-msgid "Custom slug for the URL. If left empty, the main content slug will be used."
+#: includes/views/meta-box.php:80
+msgid ""
+"Custom slug for the URL. If left empty, the main content slug will be used."
 msgstr ""
 
-#: includes/views/meta-box.php:52
+#: includes/views/meta-box.php:86
 msgid "Content"
 msgstr ""
 
 #. translators: %s: language name.
-#: includes/views/meta-box.php:66
+#: includes/views/meta-box.php:90
 #, php-format
 msgid "Content in %s"
 msgstr ""
 
-#: includes/views/parts/add-dialog.php:32
-#: includes/views/parts/add-dialog.php:101
-#: includes/views/parts/edit-form.php:35
-#: includes/views/parts/edit-form.php:91
+#: includes/views/meta-box.php:141
+msgid "Excerpt"
+msgstr ""
+
+#: includes/views/meta-box.php:152
+msgid "Replaces the entry's own excerpt when filled in."
+msgstr ""
+
+#: includes/views/meta-box.php:154
+msgid ""
+"Shown in lists, feeds and link previews. If left empty, it is made from this "
+"language's content."
+msgstr ""
+
+#: includes/views/parts/edit-form.php:35 includes/views/parts/edit-form.php:87
+#: includes/views/parts/row-menu.php:25 includes/views/parts/add-dialog.php:41
+#: includes/views/parts/add-dialog.php:122
 msgid "Cancel"
 msgstr ""
 
-#: includes/views/parts/add-dialog.php:55
-msgid "Search languages"
-msgstr ""
-
-#: includes/views/parts/add-dialog.php:74
-#: includes/views/parts/edit-form.php:44
+#: includes/views/parts/edit-form.php:44 includes/views/parts/add-dialog.php:85
 msgid "Language code"
-msgstr ""
-
-#. translators: %s: address of the language's home page, such as example.com/it/.
-#: includes/views/parts/add-dialog.php:81
-#, php-format
-msgid "Two to five lowercase letters, used in the address: %s"
-msgstr ""
-
-#: includes/views/parts/add-dialog.php:88
-#: includes/views/parts/edit-form.php:53
-msgid "Language name"
-msgstr ""
-
-#: includes/views/parts/add-dialog.php:92
-#: includes/views/parts/edit-form.php:60
-#: includes/views/parts/edit-form.php:72
-msgid "Flag"
-msgstr ""
-
-#: includes/views/parts/add-dialog.php:96
-#: includes/views/parts/edit-form.php:69
-msgid "Pick a flag, or type any emoji. Screen readers skip it."
-msgstr ""
-
-#: includes/views/parts/add-dialog.php:102
-msgid "Add language"
-msgstr ""
-
-#: includes/views/parts/confirm-dialog.php:17
-msgid "Delete this language?"
-msgstr ""
-
-#: includes/views/parts/confirm-dialog.php:20
-msgid "Its translations stay in the database, so adding the same code again brings them back."
-msgstr ""
-
-#: includes/views/parts/confirm-dialog.php:24
-msgid "Keep language"
-msgstr ""
-
-#: includes/views/parts/confirm-dialog.php:27
-msgid "Delete language"
 msgstr ""
 
 #: includes/views/parts/edit-form.php:50
 msgid "The code cannot be changed: your translations are stored under it."
 msgstr ""
 
-#. translators: %s: language name.
-#: includes/views/parts/edit-form.php:82
-#, php-format
-msgid "Used by %s"
+#: includes/views/parts/edit-form.php:53 includes/views/parts/add-dialog.php:99
+msgid "Language name"
 msgstr ""
 
-#: includes/views/parts/edit-form.php:92
+#: includes/views/parts/edit-form.php:60 includes/views/parts/flag-grid.php:16
+#: includes/views/parts/add-dialog.php:103
+msgid "Flag"
+msgstr ""
+
+#: includes/views/parts/edit-form.php:69
+#: includes/views/parts/add-dialog.php:107
+msgid "Pick a flag, or type any emoji. Screen readers skip it."
+msgstr ""
+
+#: includes/views/parts/edit-form.php:89
 msgid "Save language"
+msgstr ""
+
+#. translators: %s: language name.
+#: includes/views/parts/row-menu.php:17
+#, php-format
+msgid "More actions for %s"
+msgstr ""
+
+#. translators: %s: language name.
+#: includes/views/parts/row-menu.php:23
+#, php-format
+msgid "Make %s the default language?"
+msgstr ""
+
+#: includes/views/parts/row-menu.php:24
+msgid ""
+"Make a language the default only if your posts and pages are written in it. "
+"It is served without a prefix, the current default moves under its own "
+"prefix, and search engines drop the pages they know under the old addresses."
+msgstr ""
+
+#: includes/views/parts/row-menu.php:26 includes/views/parts/row-menu.php:30
+msgid "Make default"
+msgstr ""
+
+#: includes/views/parts/row-menu.php:36
+msgid "Delete"
+msgstr ""
+
+#: includes/views/parts/settings.php:19
+msgid "First visit"
+msgstr ""
+
+#: includes/views/parts/settings.php:26
+msgid "Send first-time visitors at the site root to their browser's language"
+msgstr ""
+
+#: includes/views/parts/settings.php:29
+msgid ""
+"When this is off, everyone at the site root sees the default language and "
+"picks another from the switcher, as Google recommends, and page caches may "
+"store the site root again."
+msgstr ""
+
+#: includes/views/parts/settings.php:30
+msgid "Save"
+msgstr ""
+
+#: includes/views/parts/confirm-dialog.php:20
+msgid "Delete this language?"
+msgstr ""
+
+#: includes/views/parts/confirm-dialog.php:23
+msgid ""
+"Its translations stay in the database, so adding the same code again brings "
+"them back."
+msgstr ""
+
+#: includes/views/parts/confirm-dialog.php:27
+msgid "Keep language"
+msgstr ""
+
+#: includes/views/parts/confirm-dialog.php:30
+msgid "Delete language"
 msgstr ""
 
 #: includes/views/parts/guide.php:16
@@ -299,11 +438,15 @@ msgid "Translate a post or page"
 msgstr ""
 
 #: includes/views/parts/guide.php:17
-msgid "Open any post or page. Each language gets its own panel where you can set a title, the content, and the slug that language uses in the URL."
+msgid ""
+"Open any post or page. Each language gets its own panel where you can set a "
+"title, the content, and the slug that language uses in the URL."
 msgstr ""
 
 #: includes/views/parts/guide.php:18
-msgid "Leave a field empty and visitors see the default language instead, so a half-finished translation never shows a blank page."
+msgid ""
+"Leave a field empty and visitors see the default language instead, so a half-"
+"finished translation never shows a blank page."
 msgstr ""
 
 #: includes/views/parts/guide.php:22
@@ -311,7 +454,9 @@ msgid "What the URLs look like"
 msgstr ""
 
 #: includes/views/parts/guide.php:23
-msgid "The default language keeps the address it already has. Every other language serves the same entry under its own prefix:"
+msgid ""
+"The default language keeps the address it already has. Every other language "
+"serves the same entry under its own prefix:"
 msgstr ""
 
 #: includes/views/parts/guide.php:42
@@ -325,67 +470,149 @@ msgid "Add %s to show flags only."
 msgstr ""
 
 #: includes/views/parts/guide.php:65
-msgid "Visitors who open the homepage are sent to the language their browser asks for. Once someone picks a language from the switcher, that choice is remembered. Logged-in users and search engines are never redirected."
+msgid ""
+"Visitors who open the homepage are sent to the language their browser asks "
+"for. Once someone picks a language from the switcher, that choice is "
+"remembered. Logged-in users and search engines are never redirected."
 msgstr ""
 
-#: includes/views/parts/notices.php:18
+#: includes/views/parts/notices.php:17
 msgid "Changes saved."
 msgstr ""
 
-#: includes/views/parts/notices.php:28
-msgid "That language code is already in use. Pick a code no other language uses."
+#: includes/views/parts/notices.php:25
+msgid ""
+"That language code is already in use. Pick a code no other language uses."
 msgstr ""
 
-#: includes/views/parts/notices.php:29
+#: includes/views/parts/notices.php:26
 msgid "Use 2 to 5 lowercase letters for a language code, such as tr, en or de."
 msgstr ""
 
-#: includes/views/parts/notices.php:30
+#: includes/views/parts/notices.php:27
 msgid "That language is no longer in the list. Reload the page and try again."
 msgstr ""
 
-#: includes/views/parts/notices.php:31
+#: includes/views/parts/notices.php:28
 msgid "Set another language as the default before deleting this one."
 msgstr ""
 
-#: includes/views/parts/notices.php:32
-msgid "WordPress already serves that address, so a language cannot take it. Pick another code."
+#: includes/views/parts/notices.php:29
+msgid ""
+"WordPress already serves that address, so a language cannot take it. Pick "
+"another code."
 msgstr ""
 
-#: includes/views/parts/notices.php:33
-msgid "A post or page already lives at that address. Change its slug first, or pick another code."
+#: includes/views/parts/notices.php:30
+msgid ""
+"A post or page already lives at that address. Change its slug first, or pick "
+"another code."
 msgstr ""
 
-#: includes/views/parts/notices.php:34
+#: includes/views/parts/notices.php:31
 msgid "Another language already uses that flag. Pick a different one."
 msgstr ""
 
-#: includes/views/parts/notices.php:38
+#: includes/views/parts/notices.php:35
 msgid "That did not go through. Try again."
 msgstr ""
 
 #. translators: %s: language name.
-#: includes/views/parts/row-menu.php:17
+#: includes/views/parts/flag-grid.php:26
 #, php-format
-msgid "More actions for %s"
+msgid "Used by %s"
 msgstr ""
 
-#: includes/views/parts/row-menu.php:25
-msgid "Make default"
+#: includes/views/parts/add-dialog.php:64
+msgid "Search languages"
 msgstr ""
 
-#: includes/views/parts/row-menu.php:31
-msgid "Delete"
+#. translators: %s: address of the language's home page, such as example.com/it/.
+#: includes/views/parts/add-dialog.php:92
+#, php-format
+msgid "Two to five lowercase letters, used in the address: %s"
 msgstr ""
 
-#: includes/views/translations-box.php:40
-msgid "translated"
+#: includes/views/parts/add-dialog.php:123
+msgid "Add language"
 msgstr ""
 
-#: includes/views/translations-box.php:42
-msgid "Not translated"
+#: includes/views/parts/site-fields.php:17
+msgid "Site title"
 msgstr ""
 
-#: multilify.php:187
-msgid "Settings"
+#: includes/views/parts/site-fields.php:21
+msgid "Tagline"
+msgstr ""
+
+#. translators: %s: the site's own title or tagline from Settings > General.
+#: includes/views/parts/site-fields.php:42
+#, php-format
+msgid "Optional. Leave blank to show the site's own: %s"
+msgstr ""
+
+#: includes/views/parts/site-fields.php:46
+msgid "Optional. Leave blank to show the site's own."
+msgstr ""
+
+#: assets/js/multilify-block.js:21
+msgid "Language Switcher"
+msgstr ""
+
+#. block.json: title
+#: blocks/language-switcher/block.json
+msgctxt "block title"
+msgid "Language Switcher"
+msgstr ""
+
+#: assets/js/multilify-block.js:22
+msgid "Links to the current page in every language of the site."
+msgstr ""
+
+#. block.json: description
+#: blocks/language-switcher/block.json
+msgctxt "block description"
+msgid "Links to the current page in every language of the site."
+msgstr ""
+
+#: assets/js/multilify-block.js:26
+msgid "language"
+msgstr ""
+
+#. block.json: keyword
+#: blocks/language-switcher/block.json
+msgctxt "block keyword"
+msgid "language"
+msgstr ""
+
+#: assets/js/multilify-block.js:27
+msgid "translate"
+msgstr ""
+
+#. block.json: keyword
+#: blocks/language-switcher/block.json
+msgctxt "block keyword"
+msgid "translate"
+msgstr ""
+
+#: assets/js/multilify-block.js:28
+msgid "switcher"
+msgstr ""
+
+#. block.json: keyword
+#: blocks/language-switcher/block.json
+msgctxt "block keyword"
+msgid "switcher"
+msgstr ""
+
+#: assets/js/multilify-block.js:64
+msgid "Display"
+msgstr ""
+
+#: assets/js/multilify-block.js:67
+msgid "Show flags"
+msgstr ""
+
+#: assets/js/multilify-block.js:73
+msgid "Show names"
 msgstr ""
