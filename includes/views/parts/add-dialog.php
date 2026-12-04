@@ -111,6 +111,10 @@ $multilify_popular = array_slice( $multilify_offered, 0, 8, true );
 			// A language typed in by hand gets the same flags to pick from as the edit dialog.
 			$multilify_flag_value = '';
 			require __DIR__ . '/flag-grid.php';
+
+			$multilify_site_id     = 'add';
+			$multilify_site_record = array();
+			require __DIR__ . '/site-fields.php';
 			?>
 		</div>
 

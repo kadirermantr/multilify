@@ -64,4 +64,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			</div>
 		<?php endforeach; ?>
 	</div>
+
+	<?php // The Languages screen's confirmation, asked before Copy original overwrites a translation. The script moves it out of the box. ?>
+	<?php require __DIR__ . '/parts/confirm-dialog.php'; ?>
 </div>

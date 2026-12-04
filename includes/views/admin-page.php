@@ -150,6 +150,7 @@ $multilify_nonce = '<input type="hidden" name="_wpnonce" value="' . esc_attr( wp
 					<h2 class="mfy-card__title"><?php esc_html_e( 'Search engines', 'multilify' ); ?></h2>
 					<p><?php esc_html_e( 'Multilify adds hreflang tags to each entry and to the homepage so search engines know which languages an entry exists in, and sets the page language so screen readers pronounce it correctly.', 'multilify' ); ?></p>
 				</div>
+				<?php require __DIR__ . '/parts/settings.php'; ?>
 			</aside>
 		</div>
 	<?php else : ?>

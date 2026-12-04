@@ -33,6 +33,8 @@ define( 'MULTILIFY_ASSETS_URL', MULTILIFY_PLUGIN_URL . 'assets/' );
  * Load the main plugin class.
  */
 require_once MULTILIFY_INCLUDES_DIR . 'class-multilify.php';
+require_once MULTILIFY_INCLUDES_DIR . 'class-multilify-integrations.php';
+require_once MULTILIFY_INCLUDES_DIR . 'class-multilify-woocommerce.php';
 
 /**
  * Initialize the plugin.

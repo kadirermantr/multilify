@@ -25,6 +25,30 @@ $multilify_dir = $this->is_rtl_language( $lang_code ) ? 'rtl' : 'ltr';
 		<?php endif; ?>
 	</p>
 
+	<?php
+	// A translator starting from the original's markup, the block structure
+	// included, rather than retyping it. The words of the confirmation travel
+	// with the button, as on the Languages screen's forms.
+	if ( $this->get_default_language() !== $lang_code ) :
+		$multilify_name = '' !== trim( (string) $language['name'] ) ? $language['name'] : $lang_code;
+		/* translators: %s: language name. */
+		$multilify_ask = sprintf( __( 'Replace the %s translation?', 'multilify' ), $multilify_name );
+		/* translators: %s: language name. */
+		$multilify_copied = sprintf( __( 'Original copied into the %s fields.', 'multilify' ), $multilify_name );
+		?>
+		<p class="multilify-copy-original">
+			<button type="button" class="button"
+					data-multilify-copy-original="<?php echo esc_attr( $lang_code ); ?>"
+					data-confirm-title="<?php echo esc_attr( $multilify_ask ); ?>"
+					data-confirm-body="<?php esc_attr_e( 'Its title, content and excerpt are overwritten with the original as it is in the editor now. The slug stays. Nothing is stored until the entry is saved.', 'multilify' ); ?>"
+					data-confirm-cancel="<?php esc_attr_e( 'Keep translation', 'multilify' ); ?>"
+					data-confirm-button="<?php esc_attr_e( 'Copy original', 'multilify' ); ?>"
+					data-copied="<?php echo esc_attr( $multilify_copied ); ?>">
+				<?php esc_html_e( 'Copy original', 'multilify' ); ?>
+			</button>
+		</p>
+	<?php endif; ?>
+
 	<div class="multilify-field">
 		<label for="multilang_title_<?php echo esc_attr( $lang_code ); ?>">
 			<strong><?php esc_html_e( 'Title', 'multilify' ); ?></strong>
@@ -110,4 +134,26 @@ $multilify_dir = $this->is_rtl_language( $lang_code ) ? 'rtl' : 'ltr';
 		remove_filter( 'the_editor', $multilify_tag_textarea );
 		?>
 	</div>
+
+	<?php if ( post_type_supports( $post->post_type, 'excerpt' ) ) : ?>
+		<div class="multilify-field">
+			<label for="multilang_excerpt_<?php echo esc_attr( $lang_code ); ?>">
+				<strong><?php esc_html_e( 'Excerpt', 'multilify' ); ?></strong>
+			</label>
+			<textarea id="multilang_excerpt_<?php echo esc_attr( $lang_code ); ?>"
+					name="multilang_excerpt_<?php echo esc_attr( $lang_code ); ?>"
+					rows="3"
+					lang="<?php echo esc_attr( $lang_code ); ?>"
+					dir="<?php echo esc_attr( $multilify_dir ); ?>"
+					class="widefat"
+					aria-describedby="multilang_excerpt_hint_<?php echo esc_attr( $lang_code ); ?>"><?php echo esc_textarea( $this->get_translation( $post->ID, 'excerpt', $lang_code ) ); ?></textarea>
+			<p class="description" id="multilang_excerpt_hint_<?php echo esc_attr( $lang_code ); ?>">
+				<?php if ( $this->get_default_language() === $lang_code ) : ?>
+					<?php esc_html_e( 'Replaces the entry\'s own excerpt when filled in.', 'multilify' ); ?>
+				<?php else : ?>
+					<?php esc_html_e( 'Shown in lists, feeds and link previews. If left empty, it is made from this language\'s content.', 'multilify' ); ?>
+				<?php endif; ?>
+			</p>
+		</div>
+	<?php endif; ?>
 </div>

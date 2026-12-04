@@ -1,8 +1,8 @@
 <?php
 /**
- * Dialog that renames a language or changes its flag, opened from its Edit button.
+ * Dialog that renames a language or changes its flag, site title or tagline, opened from its Edit button.
  *
- * Expects $languages, $multilify_language, $multilify_code, $multilify_name, $multilify_flags and $multilify_nonce.
+ * Expects $languages, $default_language, $multilify_language, $multilify_code, $multilify_name, $multilify_flags and $multilify_nonce.
  *
  * @package Multilify
  */
@@ -72,12 +72,20 @@ foreach ( $languages as $multilify_other ) {
 			<?php
 			$multilify_flag_value = $multilify_language['flag'];
 			require __DIR__ . '/flag-grid.php';
+
+			// The default language shows the site's own title and tagline, set
+			// under Settings > General, so its dialog has no fields for them.
+			if ( $multilify_code !== $default_language ) {
+				$multilify_site_id     = $multilify_code;
+				$multilify_site_record = $multilify_language;
+				require __DIR__ . '/site-fields.php';
+			}
 			?>
 		</div>
 
 		<footer class="mfy-add__foot">
 			<button type="button" class="button" data-multilify-edit-close><?php esc_html_e( 'Cancel', 'multilify' ); ?></button>
-			<?php // Enabled by the script once the name or the flag differs from what is saved. ?>
+			<?php // Enabled by the script once a field differs from what is saved. ?>
 			<button type="submit" class="button button-primary" data-multilify-edit-save disabled><?php esc_html_e( 'Save language', 'multilify' ); ?></button>
 		</footer>
 	</form>
