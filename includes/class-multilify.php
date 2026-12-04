@@ -67,6 +67,10 @@ class Multilify {
 		// Meta boxes for posts and pages.
 		add_action( 'add_meta_boxes', array( $this, 'add_translation_meta_boxes' ), 10, 2 );
 		add_action( 'save_post', array( $this, 'save_translation_meta' ) );
+		add_filter( 'wp_unique_post_slug', array( $this, 'reserve_translated_slugs' ), 10, 5 );
+		add_action( 'added_post_meta', array( $this, 'keep_translated_slug_unique' ), 10, 4 );
+		add_action( 'updated_post_meta', array( $this, 'keep_translated_slug_unique' ), 10, 4 );
+		add_action( 'template_redirect', array( $this, 'redirect_old_translated_slug' ), 9 );
 
 		// Cached routes and figures are keyed to a timestamp (see cache_key()),
 		// which a translation written by any path moves on: the meta boxes,
@@ -662,24 +666,13 @@ class Multilify {
 	 * @return string Error key, or an empty string when the code is free.
 	 */
 	private function language_code_conflict( $code ) {
-		global $wp_rewrite;
-
-		$reserved = array( 'feed', 'page', 'embed', 'wp', 'index', 'tag', 'date', 'type', 'order', 'paged', 'cpage', 'rest' );
-
-		if ( $wp_rewrite instanceof WP_Rewrite ) {
-			$reserved = array_merge(
-				$reserved,
-				array_filter(
-					array(
-						$wp_rewrite->author_base,
-						$wp_rewrite->search_base,
-						$wp_rewrite->comments_base,
-						$wp_rewrite->pagination_base,
-						$wp_rewrite->feed_base,
-					)
-				)
-			);
-		}
+		// The words WordPress itself answers to at the top level. A code of
+		// atom took the Atom feed's address, and admin or login the shortcut
+		// WordPress sends to the dashboard or the login screen.
+		$reserved = array_merge(
+			array( 'page', 'wp', 'index', 'tag', 'date', 'type', 'order', 'paged', 'cpage', 'rest', 'admin', 'login', 'dashboard' ),
+			$this->reserved_slugs()
+		);
 
 		if ( in_array( $code, $reserved, true ) ) {
 			return 'reserved_code';
@@ -1033,7 +1026,18 @@ class Multilify {
 			return;
 		}
 
-		$languages = $this->get_languages();
+		// Only the entry the form belongs to is saved. A save_post callback that
+		// saved another entry in the same request wrote this form's translations
+		// into that entry too. Every write below verifies its own nonce.
+		if ( ! isset( $_POST['post_ID'] ) || (int) $_POST['post_ID'] !== (int) $post_id ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Only compared; each language's fields are saved after its nonce is verified.
+			return;
+		}
+
+		// Core's own rule for post_title and post_content: markup is kept as
+		// typed for a user trusted with unfiltered HTML and filtered for
+		// everybody else. An administrator's iframe or form vanished otherwise.
+		$unfiltered = current_user_can( 'unfiltered_html' );
+		$languages  = $this->get_languages();
 
 		foreach ( $languages as $language ) {
 			$lang_code = $language['code'];
@@ -1044,26 +1048,46 @@ class Multilify {
 				continue;
 			}
 
-			// Save title.
-			if ( isset( $_POST[ 'multilang_title_' . $lang_code ] ) ) {
-				update_post_meta( $post_id, '_multilang_title_' . $lang_code, sanitize_text_field( wp_unslash( $_POST[ 'multilang_title_' . $lang_code ] ) ) );
+			// Save title. sanitize_text_field() is not used: it removed %50 from
+			// "%50 indirim", the way Turkish writes a percentage.
+			if ( isset( $_POST[ 'multilang_title_' . $lang_code ] ) && is_string( $_POST[ 'multilang_title_' . $lang_code ] ) ) {
+				$title = trim( wp_unslash( $_POST[ 'multilang_title_' . $lang_code ] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Filtered on the next line with core's title rule.
+				$title = $unfiltered ? $title : wp_kses( $title, 'title_save_pre' );
+
+				$this->save_translation_field( $post_id, 'title', $lang_code, $title );
 			}
 
 			// Save content.
-			if ( isset( $_POST[ 'multilang_content_' . $lang_code ] ) ) {
-				update_post_meta( $post_id, '_multilang_content_' . $lang_code, wp_kses_post( wp_unslash( $_POST[ 'multilang_content_' . $lang_code ] ) ) );
+			if ( isset( $_POST[ 'multilang_content_' . $lang_code ] ) && is_string( $_POST[ 'multilang_content_' . $lang_code ] ) ) {
+				$content = wp_unslash( $_POST[ 'multilang_content_' . $lang_code ] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Filtered on the next line with core's content rule.
+				$content = $unfiltered ? $content : wp_kses_post( $content );
+
+				$this->save_translation_field( $post_id, 'content', $lang_code, $content );
 			}
 
 			// Save slug.
-			if ( isset( $_POST[ 'multilang_slug_' . $lang_code ] ) ) {
+			if ( isset( $_POST[ 'multilang_slug_' . $lang_code ] ) && is_string( $_POST[ 'multilang_slug_' . $lang_code ] ) ) {
 				$new_slug = sanitize_title( wp_unslash( $_POST[ 'multilang_slug_' . $lang_code ] ) );
+				$old_key  = '_multilang_old_slug_' . $lang_code;
+				$previous = $this->get_translation( $post_id, 'slug', $lang_code );
 
 				if ( '' !== $new_slug ) {
 					$new_slug = $this->unique_translated_slug( $new_slug, $lang_code, $post_id );
+
+					// An old address taken back is the entry's own again.
+					delete_post_meta( $post_id, $old_key, $new_slug );
+				}
+
+				// A published translation that moves keeps its old address, which
+				// redirect_old_translated_slug() sends on. A renamed translation's
+				// indexed link answered with a 404, while WordPress redirects a
+				// renamed post the same way.
+				if ( '' !== $previous && $previous !== $new_slug && 'publish' === get_post_status( $post_id ) && ! in_array( $previous, get_post_meta( $post_id, $old_key, false ), true ) ) {
+					add_post_meta( $post_id, $old_key, $previous );
 				}
 
 				// The meta hooks drop the cached routes of both the old and the new slug.
-				update_post_meta( $post_id, '_multilang_slug_' . $lang_code, $new_slug );
+				$this->save_translation_field( $post_id, 'slug', $lang_code, $new_slug );
 			}
 		}
 	}
@@ -1079,6 +1103,11 @@ class Multilify {
 	 * language answers under its own name there, and a translated slug wins
 	 * over that, so an author could otherwise move somebody else's address.
 	 *
+	 * Another entry's old slug in the language is taken as well, so it keeps
+	 * redirecting to that entry. So are the words WordPress answers to first
+	 * (reserved_slugs()), the language codes and a number, which reads as a
+	 * year: a translated slug of feed sent the entry's link to the feed.
+	 *
 	 * @param string $slug    Slug the editor asked for.
 	 * @param string $lang    Language the slug belongs to.
 	 * @param int    $post_id Entry being saved.
@@ -1087,13 +1116,16 @@ class Multilify {
 	private function unique_translated_slug( $slug, $lang, $post_id ) {
 		global $wpdb;
 
-		$like = $wpdb->esc_like( $slug ) . '%';
+		// Cut short, so a suffixed slug cut back to fit 200 characters is
+		// still among the candidates read here.
+		$like = $wpdb->esc_like( substr( $slug, 0, 190 ) ) . '%';
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$taken = $wpdb->get_col(
 			$wpdb->prepare(
-				"SELECT meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s AND post_id <> %d AND meta_value LIKE %s",
+				"SELECT meta_value FROM {$wpdb->postmeta} WHERE meta_key IN ( %s, %s ) AND post_id <> %d AND meta_value LIKE %s",
 				'_multilang_slug_' . $lang,
+				'_multilang_old_slug_' . $lang,
 				$post_id,
 				$like
 			)
@@ -1113,15 +1145,280 @@ class Multilify {
 			$taken = array_merge( $taken, $names );
 		}
 
+		$taken = array_merge( $taken, $this->reserved_slugs(), wp_list_pluck( $this->get_languages(), 'code' ) );
+
+		return $this->suffix_slug( $slug, $taken );
+	}
+
+	/**
+	 * Add the first free -2, -3... suffix to a slug that is taken.
+	 *
+	 * The slug is cut before the suffix goes on, as WordPress does, so it never
+	 * grows past the 200 characters the router reads back. A suffix added past
+	 * that limit was cut off again on the request, and the link served the
+	 * entry that held the unsuffixed slug.
+	 *
+	 * @param string   $slug  Slug asked for.
+	 * @param string[] $taken Slugs that are not free.
+	 * @return string The slug itself when it is free, else the suffixed one.
+	 */
+	private function suffix_slug( $slug, $taken ) {
 		$unique = $slug;
 		$suffix = 2;
 
-		while ( in_array( $unique, $taken, true ) ) {
-			$unique = $slug . '-' . $suffix;
+		// A slug of digits alone reads as a year or a page number.
+		while ( in_array( $unique, $taken, true ) || preg_match( '/^[0-9]+$/', $unique ) ) {
+			$unique = _truncate_post_slug( $slug, 200 - ( strlen( (string) $suffix ) + 1 ) ) . '-' . $suffix;
 			++$suffix;
 		}
 
 		return $unique;
+	}
+
+	/**
+	 * Words WordPress answers to before any entry: feeds, the rewrite bases,
+	 * the taxonomy bases, the REST prefix and its own directories.
+	 *
+	 * @return string[]
+	 */
+	private function reserved_slugs() {
+		global $wp_rewrite;
+
+		$reserved = array( 'feed', 'embed', 'trackback', 'wp-admin', 'wp-content', 'wp-includes', rest_get_url_prefix() );
+
+		if ( $wp_rewrite instanceof WP_Rewrite ) {
+			$reserved = array_merge(
+				$reserved,
+				(array) $wp_rewrite->feeds,
+				array(
+					$wp_rewrite->author_base,
+					$wp_rewrite->search_base,
+					$wp_rewrite->comments_base,
+					$wp_rewrite->pagination_base,
+					$wp_rewrite->feed_base,
+				)
+			);
+		}
+
+		// The category and tag bases, a custom base included.
+		foreach ( get_taxonomies( array( 'public' => true ), 'objects' ) as $taxonomy ) {
+			if ( is_array( $taxonomy->rewrite ) && ! empty( $taxonomy->rewrite['slug'] ) ) {
+				$reserved[] = strtok( trim( $taxonomy->rewrite['slug'], '/' ), '/' );
+			}
+		}
+
+		return array_values( array_filter( $reserved ) );
+	}
+
+	/**
+	 * Store one field of a translation, or delete it when it is blank.
+	 *
+	 * A field of nothing but whitespace blanked the title or the whole page,
+	 * and every save left an empty row for each language without a
+	 * translation. The value is slashed because update_post_meta() unslashes
+	 * it: a backslash in a title or content was lost otherwise.
+	 *
+	 * @param int    $post_id Entry.
+	 * @param string $field   Field name: title, content or slug.
+	 * @param string $lang    Language code.
+	 * @param string $value   Value to store.
+	 */
+	private function save_translation_field( $post_id, $field, $lang, $value ) {
+		$key = '_multilang_' . $field . '_' . $lang;
+
+		if ( '' === trim( $value ) ) {
+			delete_post_meta( $post_id, $key );
+			return;
+		}
+
+		update_post_meta( $post_id, $key, wp_slash( $value ) );
+	}
+
+	/**
+	 * Keep an entry's name off the addresses translations already use.
+	 *
+	 * An entry created, renamed or restored later with a name equal to
+	 * another entry's translated slug took that address, or lost its own,
+	 * because the translated slug wins. A top-level entry named like a
+	 * language code had the language home's address and was never reached.
+	 * Every stored translated slug and old slug, in every language, is taken
+	 * except by the entry that owns it.
+	 *
+	 * @param string $slug        Slug WordPress settled on.
+	 * @param int    $post_id     Entry being saved.
+	 * @param string $post_status Its status. Unused.
+	 * @param string $post_type   Its type.
+	 * @param int    $post_parent Its parent.
+	 * @return string Slug, suffixed when a translation uses it.
+	 */
+	public function reserve_translated_slugs( $slug, $post_id, $post_status, $post_type, $post_parent ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed -- Signature set by the wp_unique_post_slug filter.
+		global $wpdb;
+
+		if ( '' === (string) $slug || ! in_array( $post_type, $this->get_translatable_post_types(), true ) ) {
+			return $slug;
+		}
+
+		// A published entry keeps the name it already answers under: renaming
+		// it on a routine save would move a live address. A new entry has no ID
+		// yet, and get_post( 0 ) would read the global post instead.
+		$post = $post_id ? get_post( $post_id ) : null;
+
+		if ( $post instanceof WP_Post && 'publish' === $post->post_status && $post->post_name === $slug ) {
+			return $slug;
+		}
+
+		$like = $wpdb->esc_like( substr( $slug, 0, 190 ) ) . '%';
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$taken = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT meta_value FROM {$wpdb->postmeta} WHERE meta_key LIKE %s AND post_id <> %d AND meta_value LIKE %s",
+				$wpdb->esc_like( '_multilang_' ) . '%' . $wpdb->esc_like( 'slug_' ) . '%',
+				$post_id,
+				$like
+			)
+		);
+
+		if ( 0 === (int) $post_parent ) {
+			$taken = array_merge( $taken, wp_list_pluck( $this->get_languages(), 'code' ) );
+		}
+
+		if ( ! in_array( $slug, $taken, true ) ) {
+			return $slug;
+		}
+
+		// The suffixed name must stay unique among the entries of its type, as
+		// WordPress made the name asked for. Pages under another parent count
+		// too, which at worst skips a number.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$names = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT post_name FROM {$wpdb->posts} WHERE post_type = %s AND ID <> %d AND post_name LIKE %s",
+				$post_type,
+				$post_id,
+				$like
+			)
+		);
+
+		return $this->suffix_slug( $slug, array_merge( $taken, $names ) );
+	}
+
+	/**
+	 * Make a translated slug unique when it is written by another path.
+	 *
+	 * A plugin that duplicates an entry copies every meta row, so the copy
+	 * shared the original's translated slugs and was unreachable in those
+	 * languages. The copy's slug is suffixed and the original keeps its own.
+	 * A slug the Translations box saved is unique already and is left as is.
+	 *
+	 * The copy's old slugs are dropped when another entry holds them in that
+	 * language: the original's old address redirected to the copy otherwise.
+	 *
+	 * @param int    $meta_id    Row written.
+	 * @param int    $post_id    Entry the meta belongs to.
+	 * @param string $meta_key   Meta key written.
+	 * @param mixed  $meta_value Value written.
+	 */
+	public function keep_translated_slug_unique( $meta_id, $post_id, $meta_key, $meta_value ) {
+		global $wpdb;
+
+		$prefix     = '_multilang_slug_';
+		$old_prefix = '_multilang_old_slug_';
+
+		if ( ! is_string( $meta_value ) || '' === $meta_value ) {
+			return;
+		}
+
+		if ( 0 === strpos( (string) $meta_key, $old_prefix ) ) {
+			$lang = substr( $meta_key, strlen( $old_prefix ) );
+
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$owner = $wpdb->get_var(
+				$wpdb->prepare(
+					"SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key IN ( %s, %s ) AND post_id <> %d AND meta_value = %s LIMIT 1",
+					$prefix . $lang,
+					$old_prefix . $lang,
+					$post_id,
+					$meta_value
+				)
+			);
+
+			if ( $owner ) {
+				delete_metadata_by_mid( 'post', $meta_id );
+			}
+
+			return;
+		}
+
+		if ( 0 !== strpos( (string) $meta_key, $prefix ) ) {
+			return;
+		}
+
+		$unique = $this->unique_translated_slug( $meta_value, substr( $meta_key, strlen( $prefix ) ), (int) $post_id );
+
+		if ( $unique !== $meta_value ) {
+			update_post_meta( $post_id, $meta_key, $unique );
+		}
+	}
+
+	/**
+	 * Send an old translated address on to the entry's current one.
+	 *
+	 * A renamed translation's indexed and shared links answered with a 404,
+	 * while WordPress redirects a renamed post's old name. Only a request
+	 * that found nothing is looked at, and only a GET or HEAD.
+	 */
+	public function redirect_old_translated_slug() {
+		global $wpdb;
+
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '';
+
+		if ( ! is_404() || ! in_array( $method, array( 'GET', 'HEAD' ), true ) ) {
+			return;
+		}
+
+		list( $prefixed, $lang ) = $this->request_language();
+		$segments                = array_values( array_filter( array_map( 'sanitize_title', $this->get_request_path_segments() ) ) );
+
+		if ( $prefixed ) {
+			array_shift( $segments );
+		}
+
+		if ( empty( $segments ) ) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$post_id = (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT pm.post_id FROM {$wpdb->postmeta} pm
+				INNER JOIN {$wpdb->posts} p ON pm.post_id = p.ID
+				WHERE pm.meta_key = %s AND pm.meta_value = %s AND p.post_status = 'publish'
+				ORDER BY pm.meta_id ASC LIMIT 1",
+				'_multilang_old_slug_' . $lang,
+				end( $segments )
+			)
+		);
+
+		if ( ! $post_id ) {
+			return;
+		}
+
+		// Only the old name is replaced: the path before it must be the one the
+		// entry answers under, and the target must be another address. A
+		// missing category, author or date path that merely ended in an old
+		// slug was sent to an unrelated entry. The query vars cannot tell them
+		// apart: a nested page's old address fails to parse just like those.
+		$target  = $this->get_language_url( $lang, $post_id );
+		$path    = array_values( array_filter( explode( '/', (string) wp_parse_url( $target, PHP_URL_PATH ) ) ) );
+		$current = array_slice( $path, -count( $segments ) );
+
+		if ( array_slice( $current, 0, -1 ) !== array_slice( $segments, 0, -1 ) || end( $current ) === end( $segments ) ) {
+			return;
+		}
+
+		wp_safe_redirect( $target, 301 );
+		exit;
 	}
 
 	/**
