@@ -1,6 +1,9 @@
 <?php
 /**
- * Confirmation before a language is deleted.
+ * Confirmation before a language is deleted or made the default.
+ *
+ * The words below are the delete's. A form that asks for another confirmation
+ * brings its own in data-confirm-title, -body, -cancel and -button.
  *
  * @package Multilify
  */
