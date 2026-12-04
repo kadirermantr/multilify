@@ -1472,11 +1472,16 @@ class Multilify {
 		// missing category, author or date path that merely ended in an old
 		// slug was sent to an unrelated entry. The query vars cannot tell them
 		// apart: a nested page's old address fails to parse just like those.
-		$target  = $this->get_language_url( $lang, $post_id );
-		$path    = array_values( array_filter( explode( '/', (string) wp_parse_url( $target, PHP_URL_PATH ) ) ) );
-		$current = array_slice( $path, -count( $segments ) );
+		$target = $this->get_language_url( $lang, $post_id );
+		$path   = array_values( array_filter( explode( '/', (string) wp_parse_url( $target, PHP_URL_PATH ) ) ) );
+		$own    = array_slice( $path, count( array_filter( explode( '/', (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ) ) ) ) );
 
-		if ( array_slice( $current, 0, -1 ) !== array_slice( $segments, 0, -1 ) || end( $current ) === end( $segments ) ) {
+		if ( $lang !== $this->get_default_language() ) {
+			array_shift( $own );
+		}
+
+		// A request shorter or longer than the entry's own path was never one of its addresses.
+		if ( count( $own ) !== count( $segments ) || array_slice( $own, 0, -1 ) !== array_slice( $segments, 0, -1 ) || end( $own ) === end( $segments ) ) {
 			return;
 		}
 
