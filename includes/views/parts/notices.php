@@ -10,9 +10,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 ?>
 
-	<?php
-// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-if ( isset( $_GET['multilify_updated'] ) && '1' === $_GET['multilify_updated'] ) :
+<?php
+if ( isset( $_GET['multilify_updated'] ) && '1' === $_GET['multilify_updated'] ) : // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only flag the action handler adds to its redirect, it only picks a notice.
 	?>
 	<div class="notice notice-success is-dismissible">
 		<p><?php esc_html_e( 'Changes saved.', 'multilify' ); ?></p>
@@ -20,10 +19,8 @@ if ( isset( $_GET['multilify_updated'] ) && '1' === $_GET['multilify_updated'] )
 <?php endif; ?>
 
 <?php
-// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-if ( isset( $_GET['multilify_error'] ) ) :
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-	$multilify_error          = sanitize_key( wp_unslash( $_GET['multilify_error'] ) );
+if ( isset( $_GET['multilify_error'] ) ) : // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only error code the action handler adds to its redirect, it only picks a notice.
+	$multilify_error          = sanitize_key( wp_unslash( $_GET['multilify_error'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Same read-only error code, mapped to a fixed message below.
 	$multilify_error_messages = array(
 		'duplicate_code' => __( 'That language code is already in use. Pick a code no other language uses.', 'multilify' ),
 		'invalid_code'   => __( 'Use 2 to 5 lowercase letters for a language code, such as tr, en or de.', 'multilify' ),

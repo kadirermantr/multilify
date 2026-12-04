@@ -18,7 +18,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 	<span class="dashicons dashicons-ellipsis" aria-hidden="true"></span>
 </button>
 <div class="mfy-menu" id="mfy-menu-<?php echo esc_attr( $multilify_code ); ?>" popover>
-	<form method="post">
+	<?php // Confirmed first: the entries' own text is then read as this language, and the old default's pages drop out of search under their old addresses. ?>
+	<form method="post" data-multilify-confirm
+			data-confirm-title="<?php echo esc_attr( sprintf( /* translators: %s: language name. */ __( 'Make %s the default language?', 'multilify' ), $multilify_name ) ); ?>"
+			data-confirm-body="<?php esc_attr_e( 'Make a language the default only if your posts and pages are written in it. It is served without a prefix, the current default moves under its own prefix, and search engines drop the pages they know under the old addresses.', 'multilify' ); ?>"
+			data-confirm-cancel="<?php esc_attr_e( 'Cancel', 'multilify' ); ?>"
+			data-confirm-button="<?php esc_attr_e( 'Make default', 'multilify' ); ?>">
 		<?php echo $multilify_nonce; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Built from escaped parts. ?>
 		<input type="hidden" name="multilify_action" value="set_default">
 		<input type="hidden" name="default_language" value="<?php echo esc_attr( $multilify_code ); ?>">

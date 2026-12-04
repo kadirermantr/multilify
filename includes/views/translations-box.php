@@ -23,7 +23,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 			$multilify_label  = '' !== trim( (string) $multilify_language['name'] ) ? $multilify_language['name'] : $multilify_code;
 			$multilify_is_on  = ( $multilify_code === $active );
 			$multilify_is_def = ( $multilify_code === $default );
-			$multilify_done   = ! $multilify_is_def && $this->has_translation( $post->ID, $multilify_code );
+			$multilify_done   = ! $multilify_is_def && $this->has_translated_text( $post->ID, $multilify_code );
+			$multilify_lang   = $this->catalog_name_language( $multilify_code, $multilify_label );
 			?>
 			<button type="button" role="tab" class="mfy-tr__tab"
 					id="mfy-tab-<?php echo esc_attr( $multilify_code ); ?>"
@@ -31,7 +32,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 					aria-selected="<?php echo $multilify_is_on ? 'true' : 'false'; ?>"
 					tabindex="<?php echo $multilify_is_on ? '0' : '-1'; ?>">
 				<span class="mfy-tr__flag" aria-hidden="true"><?php echo esc_html( $multilify_language['flag'] ); ?></span>
-				<span class="mfy-tr__name"><?php echo esc_html( $multilify_label ); ?></span>
+				<span class="mfy-tr__name"<?php echo '' !== $multilify_lang ? ' lang="' . esc_attr( $multilify_lang ) . '"' : ''; ?>><?php echo esc_html( $multilify_label ); ?></span>
 				<span class="mfy-tr__state">
 					<?php
 					if ( $multilify_is_def ) {

@@ -67,22 +67,17 @@ class Multilify {
 		// Meta boxes for posts and pages.
 		add_action( 'add_meta_boxes', array( $this, 'add_translation_meta_boxes' ), 10, 2 );
 		add_action( 'save_post', array( $this, 'save_translation_meta' ) );
+		add_filter( 'wp_unique_post_slug', array( $this, 'reserve_translated_slugs' ), 10, 5 );
+		add_action( 'added_post_meta', array( $this, 'keep_translated_slug_unique' ), 10, 4 );
+		add_action( 'updated_post_meta', array( $this, 'keep_translated_slug_unique' ), 10, 4 );
+		add_action( 'template_redirect', array( $this, 'redirect_old_translated_slug' ), 9 );
 
-		// Cached routes belong to a published entry, so they have to go when one
-		// stops being published or leaves altogether.
-		add_action( 'transition_post_status', array( $this, 'forget_translated_routes' ), 10, 3 );
-		add_action( 'before_delete_post', array( $this, 'forget_routes_for_post' ) );
-		// A rename is not a status change, so it needs its own hook.
-		add_action( 'post_updated', array( $this, 'forget_renamed_slug' ), 10, 3 );
-		// A translation written past the meta boxes, by WP-CLI, an importer or
-		// another plugin, still has to drop the routes it changes.
-		add_action( 'update_post_meta', array( $this, 'forget_meta_route_before_update' ), 10, 3 );
-		add_action( 'added_post_meta', array( $this, 'forget_meta_route' ), 10, 4 );
-		add_action( 'updated_post_meta', array( $this, 'forget_meta_route' ), 10, 4 );
-		add_action( 'deleted_post_meta', array( $this, 'forget_meta_route' ), 10, 4 );
-		// delete_post_meta() without a value hands deleted_post_meta an empty
-		// one, so the slug is read while it is still stored.
-		add_action( 'delete_post_meta', array( $this, 'forget_meta_route_before_update' ), 10, 3 );
+		// Cached routes and figures are keyed to a timestamp (see cache_key()),
+		// which a translation written by any path moves on: the meta boxes,
+		// WP-CLI, an importer or delete_post_meta_by_key().
+		add_action( 'added_post_meta', array( $this, 'forget_translation_meta' ), 10, 3 );
+		add_action( 'updated_post_meta', array( $this, 'forget_translation_meta' ), 10, 3 );
+		add_action( 'deleted_post_meta', array( $this, 'forget_translation_meta' ), 10, 3 );
 
 		// Frontend hooks.
 		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_frontend_assets' ) );
@@ -113,6 +108,19 @@ class Multilify {
 		// Search forms post to the bare home, which searched the default language.
 		add_filter( 'get_search_form', array( $this, 'filter_search_form_action' ) );
 		add_filter( 'render_block_core/search', array( $this, 'filter_search_form_action' ) );
+		// Lists core builds without post meta made one query per link, because
+		// every link reads the entry's translated slug.
+		add_filter( 'wp_sitemaps_posts_query_args', array( $this, 'filter_sitemap_posts_query_args' ), 10, 2 );
+		add_filter( 'get_pages', array( $this, 'filter_pages' ) );
+		// The Page List block prints post_title without the_title.
+		add_filter( 'register_block_type_args', array( $this, 'filter_page_list_block_args' ), 10, 2 );
+		// Navigation blocks print the label and address stored in the default
+		// language, and the home links the bare home.
+		add_filter( 'render_block_core/navigation-link', array( $this, 'filter_navigation_link_block' ), 10, 2 );
+		add_filter( 'render_block_core/navigation-submenu', array( $this, 'filter_navigation_link_block' ), 10, 2 );
+		add_filter( 'render_block_core/home-link', array( $this, 'filter_home_link_block' ) );
+		add_filter( 'render_block_core/site-title', array( $this, 'filter_home_link_block' ) );
+		add_filter( 'render_block_core/site-logo', array( $this, 'filter_home_link_block' ) );
 		add_filter( 'the_title', array( $this, 'filter_title' ), 10, 2 );
 		// Ahead of do_blocks, wpautop, wptexturize and the embeds, so a
 		// translation goes through the same pipeline as the post's own content.
@@ -123,11 +131,11 @@ class Multilify {
 		add_filter( 'post_link', array( $this, 'filter_permalink' ), 10, 2 );
 		add_filter( 'page_link', array( $this, 'filter_permalink' ), 10, 2 );
 		add_filter( 'post_type_link', array( $this, 'filter_permalink' ), 10, 2 );
+		add_filter( 'attachment_link', array( $this, 'filter_attachment_link' ), 10, 2 );
 
-		// Title filters for the <title> tag. wp_title() builds its title from
-		// single_post_title, and themes with title-tag support from these parts.
+		// Title filter for the <title> tag. wp_title() and, for themes with
+		// title-tag support, wp_get_document_title() build it from single_post_title.
 		add_filter( 'single_post_title', array( $this, 'filter_single_post_title' ), 10, 2 );
-		add_filter( 'document_title_parts', array( $this, 'filter_document_title_parts' ), 10, 1 );
 
 		// SEO and accessibility: document language, alternates and content negotiation.
 		add_filter( 'language_attributes', array( $this, 'filter_language_attributes' ), 10, 2 );
@@ -136,6 +144,13 @@ class Multilify {
 		add_filter( 'get_canonical_url', array( $this, 'filter_canonical_url' ), 10, 2 );
 		add_filter( 'wp_headers', array( $this, 'filter_content_language_header' ) );
 		add_filter( 'oembed_request_post_id', array( $this, 'resolve_oembed_post_id' ), 10, 2 );
+		// The translation enters where WordPress splits an entry into pages, so
+		// the more tag, paged entries, excerpts and feeds all read it.
+		add_filter( 'content_pagination', array( $this, 'filter_content_pagination' ), 10, 2 );
+		add_filter( 'feed_link', array( $this, 'filter_feed_link' ) );
+		// A comment posted from a language page returns to that page.
+		add_action( 'comment_form', array( $this, 'render_comment_language_field' ) );
+		add_filter( 'comment_post_redirect', array( $this, 'filter_comment_post_redirect' ), 10, 2 );
 
 		// The default language has no prefix of its own, so an address carrying
 		// one is sent to the address without it.
@@ -247,12 +262,24 @@ class Multilify {
 	 *
 	 * On a subdirectory install the request path carries the install directory
 	 * (e.g. /blog/tr/post/), so that prefix is removed before the first segment
-	 * is treated as a language code.
+	 * is treated as a language code. Under PATHINFO permalinks the address
+	 * starts with /index.php/, which is removed the same way: otherwise
+	 * /index.php/tr/entry/ read index.php as its language and answered 404.
+	 *
+	 * While resolve_translated_request() has the address rewritten for rule
+	 * matching, the address the visitor asked for is read instead, because a
+	 * rewritten address can lose the language prefix.
 	 *
 	 * @return array List of path segments.
 	 */
 	private function get_request_path_segments() {
-		$request_uri = isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
+		$request_uri = isset( $_SERVER['REQUEST_URI'] ) ? $_SERVER['REQUEST_URI'] : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Sanitized below, once the source is chosen.
+
+		if ( null !== $this->original_request && isset( $this->original_request['REQUEST_URI'] ) ) {
+			$request_uri = $this->original_request['REQUEST_URI'];
+		}
+
+		$request_uri = esc_url_raw( wp_unslash( $request_uri ) );
 		$url_path    = (string) wp_parse_url( $request_uri, PHP_URL_PATH );
 
 		// Drop the subdirectory WordPress is installed in, when there is one.
@@ -269,7 +296,13 @@ class Multilify {
 			}
 		}
 
-		return explode( '/', trim( $url_path, '/' ) );
+		$segments = explode( '/', trim( $url_path, '/' ) );
+
+		if ( 'index.php' === $segments[0] && count( $segments ) > 1 ) {
+			array_shift( $segments );
+		}
+
+		return $segments;
 	}
 
 	/**
@@ -326,6 +359,9 @@ class Multilify {
 					'confirmDeleteTitle' => __( 'Delete %s?', 'multilify' ),
 					'copied'             => __( 'Copied', 'multilify' ),
 					'copyFailed'         => __( 'Press Ctrl+C to copy', 'multilify' ),
+					// Worded without a plural, which the script could not pick per language.
+					/* translators: %d: number of languages the search matches. */
+					'searchCount'        => __( 'Matching languages: %d', 'multilify' ),
 				)
 			);
 		}
@@ -624,16 +660,10 @@ class Multilify {
 			$this->request_rewrite_flush();
 		}
 
-		// The settings page reads completion per language, so a changed list
-		// invalidates the figures it was holding, and a language that comes
-		// back within the hour must not inherit the sitemap it had before.
+		// Completion figures, sitemaps and routes all depend on the language
+		// list, and a language that comes back must not inherit what it had.
 		if ( '' === $error ) {
-			wp_cache_delete( 'translation_progress', 'multilify' );
-			wp_cache_delete( 'translatable_total', 'multilify' );
-
-			if ( isset( $_POST['lang_code'] ) ) {
-				wp_cache_delete( 'sitemap_ids_' . sanitize_key( wp_unslash( $_POST['lang_code'] ) ), 'multilify' );
-			}
+			$this->forget_cached();
 		}
 
 		// Redirect to prevent form resubmission.
@@ -677,24 +707,13 @@ class Multilify {
 	 * @return string Error key, or an empty string when the code is free.
 	 */
 	private function language_code_conflict( $code ) {
-		global $wp_rewrite;
-
-		$reserved = array( 'feed', 'page', 'embed', 'wp', 'index', 'tag', 'date', 'type', 'order', 'paged', 'cpage', 'rest' );
-
-		if ( $wp_rewrite instanceof WP_Rewrite ) {
-			$reserved = array_merge(
-				$reserved,
-				array_filter(
-					array(
-						$wp_rewrite->author_base,
-						$wp_rewrite->search_base,
-						$wp_rewrite->comments_base,
-						$wp_rewrite->pagination_base,
-						$wp_rewrite->feed_base,
-					)
-				)
-			);
-		}
+		// The words WordPress itself answers to at the top level. A code of
+		// atom took the Atom feed's address, and admin or login the shortcut
+		// WordPress sends to the dashboard or the login screen.
+		$reserved = array_merge(
+			array( 'page', 'wp', 'index', 'tag', 'date', 'type', 'order', 'paged', 'cpage', 'rest', 'admin', 'login', 'dashboard' ),
+			$this->reserved_slugs()
+		);
 
 		if ( in_array( $code, $reserved, true ) ) {
 			return 'reserved_code';
@@ -785,7 +804,8 @@ class Multilify {
 	 * @return int Number of translatable entries.
 	 */
 	public function count_translatable_entries() {
-		$cached = wp_cache_get( 'translatable_total', 'multilify' );
+		$cache_key = $this->cache_key( 'translatable_total' );
+		$cached    = wp_cache_get( $cache_key, 'multilify' );
 
 		if ( false !== $cached ) {
 			return (int) $cached;
@@ -801,16 +821,17 @@ class Multilify {
 			}
 		}
 
-		wp_cache_set( 'translatable_total', $total, 'multilify', 5 * MINUTE_IN_SECONDS );
+		wp_cache_set( $cache_key, $total, 'multilify', 5 * MINUTE_IN_SECONDS );
 
 		return $total;
 	}
 
 	/**
-	 * Count how many entries carry a title translation per language.
+	 * Count how many entries are translated per language.
 	 *
 	 * Gives the settings page a real completion figure instead of asking the
-	 * user to open every post to find out.
+	 * user to open every post to find out. Translated means what it means
+	 * everywhere else: a title or content of its own (has_translated_text()).
 	 *
 	 * @param array $languages Languages to report on.
 	 * @return array Map of language code to translated entry count.
@@ -818,7 +839,8 @@ class Multilify {
 	public function get_translation_progress( $languages ) {
 		global $wpdb;
 
-		$cached = wp_cache_get( 'translation_progress', 'multilify' );
+		$cache_key = $this->cache_key( 'translation_progress' );
+		$cached    = wp_cache_get( $cache_key, 'multilify' );
 
 		if ( is_array( $cached ) ) {
 			return $cached;
@@ -834,28 +856,29 @@ class Multilify {
 		$placeholders = implode( ', ', array_fill( 0, count( $post_types ), '%s' ) );
 
 		foreach ( $languages as $language ) {
-			$meta_key = '_multilang_title_' . $language['code'];
+			$query_args = array_merge( array( '_multilang_title_' . $language['code'], '_multilang_content_' . $language['code'] ), $post_types );
 
 			// A per-language count over indexed meta; cached for five minutes.
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			// The type placeholders are built above, one %s per type.
+			// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber
 			$count = $wpdb->get_var(
-				// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 				$wpdb->prepare(
-					"SELECT COUNT(1)
+					"SELECT COUNT(DISTINCT p.ID)
 					FROM {$wpdb->postmeta} pm
 					INNER JOIN {$wpdb->posts} p ON pm.post_id = p.ID
-					WHERE pm.meta_key = %s
-					AND pm.meta_value <> ''
+					WHERE pm.meta_key IN ( %s, %s )
+					AND TRIM(pm.meta_value) <> ''
 					AND p.post_status = 'publish'
 					AND p.post_type IN ( {$placeholders} )",
-					array_merge( array( $meta_key ), $post_types )
+					$query_args
 				)
 			);
+			// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber
 
 			$progress[ $language['code'] ] = (int) $count;
 		}
 
-		wp_cache_set( 'translation_progress', $progress, 'multilify', 5 * MINUTE_IN_SECONDS );
+		wp_cache_set( $cache_key, $progress, 'multilify', 5 * MINUTE_IN_SECONDS );
 
 		return $progress;
 	}
@@ -957,7 +980,7 @@ class Multilify {
 			}
 
 			$name       = '' !== trim( (string) $language['name'] ) ? $language['name'] : $language['code'];
-			$translated = $this->has_translation( $post_id, $language['code'] );
+			$translated = $this->has_translated_text( $post_id, $language['code'] );
 
 			if ( $translated ) {
 				/* translators: %s: language name. */
@@ -976,23 +999,6 @@ class Multilify {
 		}
 
 		echo '</ul>';
-	}
-
-	/**
-	 * Whether an entry carries anything at all in a language.
-	 *
-	 * @param int    $post_id Entry to check.
-	 * @param string $code    Language code.
-	 * @return bool
-	 */
-	private function has_translation( $post_id, $code ) {
-		foreach ( array( 'title', 'content', 'slug' ) as $field ) {
-			if ( '' !== trim( (string) get_post_meta( $post_id, '_multilang_' . $field . '_' . $code, true ) ) ) {
-				return true;
-			}
-		}
-
-		return false;
 	}
 
 	/**
@@ -1037,6 +1043,28 @@ class Multilify {
 	}
 
 	/**
+	 * The language a language name is written in, when the catalog wrote it.
+	 *
+	 * A screen reader reads "Français" with the admin's voice unless the name
+	 * carries its own language. Only the catalog's names are tagged: a name the
+	 * admin typed may be in any language, and tagging it with the code would
+	 * have it read with the wrong voice.
+	 *
+	 * @param string $code Language code.
+	 * @param string $name Name shown for the language.
+	 * @return string The code for a name taken from the catalog, an empty string otherwise.
+	 */
+	public function catalog_name_language( $code, $name ) {
+		$catalog = $this->get_language_catalog();
+
+		if ( isset( $catalog[ $code ] ) && $catalog[ $code ]['name'] === $name ) {
+			return $code;
+		}
+
+		return '';
+	}
+
+	/**
 	 * Save translation meta
 	 *
 	 * @param int $post_id Post being saved.
@@ -1061,17 +1089,21 @@ class Multilify {
 			return;
 		}
 
-		$languages = $this->get_languages();
+		// Only the entry the form belongs to is saved. A save_post callback that
+		// saved another entry in the same request wrote this form's translations
+		// into that entry too. Every write below verifies its own nonce.
+		if ( ! isset( $_POST['post_ID'] ) || (int) $_POST['post_ID'] !== (int) $post_id ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Only compared; each language's fields are saved after its nonce is verified.
+			return;
+		}
 
-		// The settings page reports completion from these counts.
-		wp_cache_delete( 'translation_progress', 'multilify' );
-		wp_cache_delete( 'translatable_total', 'multilify' );
+		// Core's own rule for post_title and post_content: markup is kept as
+		// typed for a user trusted with unfiltered HTML and filtered for
+		// everybody else. An administrator's iframe or form vanished otherwise.
+		$unfiltered = current_user_can( 'unfiltered_html' );
+		$languages  = $this->get_languages();
 
 		foreach ( $languages as $language ) {
 			$lang_code = $language['code'];
-
-			// The sitemap lists the entries that have text in a language.
-			wp_cache_delete( 'sitemap_ids_' . $lang_code, 'multilify' );
 
 			// Verify nonce.
 			if ( ! isset( $_POST[ 'multilify_nonce_' . $lang_code ] ) ||
@@ -1079,26 +1111,46 @@ class Multilify {
 				continue;
 			}
 
-			// Save title.
-			if ( isset( $_POST[ 'multilang_title_' . $lang_code ] ) ) {
-				update_post_meta( $post_id, '_multilang_title_' . $lang_code, sanitize_text_field( wp_unslash( $_POST[ 'multilang_title_' . $lang_code ] ) ) );
+			// Save title. sanitize_text_field() is not used: it removed %50 from
+			// "%50 indirim", the way Turkish writes a percentage.
+			if ( isset( $_POST[ 'multilang_title_' . $lang_code ] ) && is_string( $_POST[ 'multilang_title_' . $lang_code ] ) ) {
+				$title = trim( wp_unslash( $_POST[ 'multilang_title_' . $lang_code ] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Filtered on the next line with core's title rule.
+				$title = $unfiltered ? $title : wp_kses( $title, 'title_save_pre' );
+
+				$this->save_translation_field( $post_id, 'title', $lang_code, $title );
 			}
 
 			// Save content.
-			if ( isset( $_POST[ 'multilang_content_' . $lang_code ] ) ) {
-				update_post_meta( $post_id, '_multilang_content_' . $lang_code, wp_kses_post( wp_unslash( $_POST[ 'multilang_content_' . $lang_code ] ) ) );
+			if ( isset( $_POST[ 'multilang_content_' . $lang_code ] ) && is_string( $_POST[ 'multilang_content_' . $lang_code ] ) ) {
+				$content = wp_unslash( $_POST[ 'multilang_content_' . $lang_code ] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Filtered on the next line with core's content rule.
+				$content = $unfiltered ? $content : wp_kses_post( $content );
+
+				$this->save_translation_field( $post_id, 'content', $lang_code, $content );
 			}
 
 			// Save slug.
-			if ( isset( $_POST[ 'multilang_slug_' . $lang_code ] ) ) {
+			if ( isset( $_POST[ 'multilang_slug_' . $lang_code ] ) && is_string( $_POST[ 'multilang_slug_' . $lang_code ] ) ) {
 				$new_slug = sanitize_title( wp_unslash( $_POST[ 'multilang_slug_' . $lang_code ] ) );
+				$old_key  = '_multilang_old_slug_' . $lang_code;
+				$previous = $this->get_translation( $post_id, 'slug', $lang_code );
 
 				if ( '' !== $new_slug ) {
 					$new_slug = $this->unique_translated_slug( $new_slug, $lang_code, $post_id );
+
+					// An old address taken back is the entry's own again.
+					delete_post_meta( $post_id, $old_key, $new_slug );
+				}
+
+				// A published translation that moves keeps its old address, which
+				// redirect_old_translated_slug() sends on. A renamed translation's
+				// indexed link answered with a 404, while WordPress redirects a
+				// renamed post the same way.
+				if ( '' !== $previous && $previous !== $new_slug && 'publish' === get_post_status( $post_id ) && ! in_array( $previous, get_post_meta( $post_id, $old_key, false ), true ) ) {
+					add_post_meta( $post_id, $old_key, $previous );
 				}
 
 				// The meta hooks drop the cached routes of both the old and the new slug.
-				update_post_meta( $post_id, '_multilang_slug_' . $lang_code, $new_slug );
+				$this->save_translation_field( $post_id, 'slug', $lang_code, $new_slug );
 			}
 		}
 	}
@@ -1114,6 +1166,11 @@ class Multilify {
 	 * language answers under its own name there, and a translated slug wins
 	 * over that, so an author could otherwise move somebody else's address.
 	 *
+	 * Another entry's old slug in the language is taken as well, so it keeps
+	 * redirecting to that entry. So are the words WordPress answers to first
+	 * (reserved_slugs()), the language codes and a number, which reads as a
+	 * year: a translated slug of feed sent the entry's link to the feed.
+	 *
 	 * @param string $slug    Slug the editor asked for.
 	 * @param string $lang    Language the slug belongs to.
 	 * @param int    $post_id Entry being saved.
@@ -1122,13 +1179,16 @@ class Multilify {
 	private function unique_translated_slug( $slug, $lang, $post_id ) {
 		global $wpdb;
 
-		$like = $wpdb->esc_like( $slug ) . '%';
+		// Cut short, so a suffixed slug cut back to fit 200 characters is
+		// still among the candidates read here.
+		$like = $wpdb->esc_like( substr( $slug, 0, 190 ) ) . '%';
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$taken = $wpdb->get_col(
 			$wpdb->prepare(
-				"SELECT meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s AND post_id <> %d AND meta_value LIKE %s",
+				"SELECT meta_value FROM {$wpdb->postmeta} WHERE meta_key IN ( %s, %s ) AND post_id <> %d AND meta_value LIKE %s",
 				'_multilang_slug_' . $lang,
+				'_multilang_old_slug_' . $lang,
 				$post_id,
 				$like
 			)
@@ -1148,11 +1208,30 @@ class Multilify {
 			$taken = array_merge( $taken, $names );
 		}
 
+		$taken = array_merge( $taken, $this->reserved_slugs(), wp_list_pluck( $this->get_languages(), 'code' ) );
+
+		return $this->suffix_slug( $slug, $taken );
+	}
+
+	/**
+	 * Add the first free -2, -3... suffix to a slug that is taken.
+	 *
+	 * The slug is cut before the suffix goes on, as WordPress does, so it never
+	 * grows past the 200 characters the router reads back. A suffix added past
+	 * that limit was cut off again on the request, and the link served the
+	 * entry that held the unsuffixed slug.
+	 *
+	 * @param string   $slug  Slug asked for.
+	 * @param string[] $taken Slugs that are not free.
+	 * @return string The slug itself when it is free, else the suffixed one.
+	 */
+	private function suffix_slug( $slug, $taken ) {
 		$unique = $slug;
 		$suffix = 2;
 
-		while ( in_array( $unique, $taken, true ) ) {
-			$unique = $slug . '-' . $suffix;
+		// A slug of digits alone reads as a year or a page number.
+		while ( in_array( $unique, $taken, true ) || preg_match( '/^[0-9]+$/', $unique ) ) {
+			$unique = _truncate_post_slug( $slug, 200 - ( strlen( (string) $suffix ) + 1 ) ) . '-' . $suffix;
 			++$suffix;
 		}
 
@@ -1160,141 +1239,308 @@ class Multilify {
 	}
 
 	/**
-	 * Drop the cached routes of an entry whose status changed.
+	 * Words WordPress answers to before any entry: feeds, the rewrite bases,
+	 * the taxonomy bases, the REST prefix and its own directories.
 	 *
-	 * The slug lookup only answers for published and private entries and caches misses for
-	 * an hour, so an entry that is trashed, restored or published has to forget
-	 * its routes or a persistent object cache keeps serving the old answer.
-	 *
-	 * @param string  $new_status Status the entry moved to.
-	 * @param string  $old_status Status the entry came from.
-	 * @param WP_Post $post       Entry being transitioned.
+	 * @return string[]
 	 */
-	public function forget_translated_routes( $new_status, $old_status, $post ) {
-		if ( $new_status === $old_status ) {
-			return;
+	private function reserved_slugs() {
+		global $wp_rewrite;
+
+		$reserved = array( 'feed', 'embed', 'trackback', 'wp-admin', 'wp-content', 'wp-includes', rest_get_url_prefix() );
+
+		if ( $wp_rewrite instanceof WP_Rewrite ) {
+			$reserved = array_merge(
+				$reserved,
+				(array) $wp_rewrite->feeds,
+				array(
+					$wp_rewrite->author_base,
+					$wp_rewrite->search_base,
+					$wp_rewrite->comments_base,
+					$wp_rewrite->pagination_base,
+					$wp_rewrite->feed_base,
+				)
+			);
 		}
 
-		$this->forget_routes_for_post( $post );
-	}
-
-	/**
-	 * Drop the cached ownership of both addresses when an entry is renamed.
-	 *
-	 * Whether a real entry already lives at an address is cached, and a rename
-	 * changes that answer for two addresses at once: the one the entry leaves
-	 * and the one it takes. Neither is a status change, so nothing else clears
-	 * them. Against a persistent object cache the stale answer stands for an
-	 * hour, and an entry whose own translated slug is the freed address returns
-	 * a 404 for that hour.
-	 *
-	 * @param int     $post_id     Entry being updated. Unused; both posts carry it.
-	 * @param WP_Post $post_after  Entry as it now is.
-	 * @param WP_Post $post_before Entry as it was.
-	 */
-	public function forget_renamed_slug( $post_id, $post_after, $post_before ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Signature set by the post_updated action.
-		if ( ! $post_after instanceof WP_Post || ! $post_before instanceof WP_Post ) {
-			return;
-		}
-
-		if ( $post_after->post_name === $post_before->post_name ) {
-			return;
-		}
-
-		foreach ( array( $post_before->post_name, $post_after->post_name ) as $slug ) {
-			if ( '' !== (string) $slug ) {
-				wp_cache_delete( $this->own_slug_cache_key( $slug ), 'multilify' );
+		// The category and tag bases, a custom base included.
+		foreach ( get_taxonomies( array( 'public' => true ), 'objects' ) as $taxonomy ) {
+			if ( is_array( $taxonomy->rewrite ) && ! empty( $taxonomy->rewrite['slug'] ) ) {
+				$reserved[] = strtok( trim( $taxonomy->rewrite['slug'], '/' ), '/' );
 			}
 		}
 
-		// The lookup rows of the entry's translated slugs carry its post_name
-		// too, and a rename made through Quick Edit, the REST API or WP-CLI
-		// never posts the meta boxes that would have cleared them.
-		$this->forget_routes_for_post( $post_after );
+		return array_values( array_filter( $reserved ) );
 	}
 
 	/**
-	 * Drop the routes a translation meta value held before it is overwritten.
+	 * Store one field of a translation, or delete it when it is blank.
 	 *
-	 * @param int    $meta_id  Row being updated. Unused; the key and entry name the route.
-	 * @param int    $post_id  Entry the meta belongs to.
-	 * @param string $meta_key Meta key being updated.
+	 * A field of nothing but whitespace blanked the title or the whole page,
+	 * and every save left an empty row for each language without a
+	 * translation. The value is slashed because update_post_meta() unslashes
+	 * it: a backslash in a title or content was lost otherwise.
+	 *
+	 * @param int    $post_id Entry.
+	 * @param string $field   Field name: title, content or slug.
+	 * @param string $lang    Language code.
+	 * @param string $value   Value to store.
 	 */
-	public function forget_meta_route_before_update( $meta_id, $post_id, $meta_key ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Signature set by the update_post_meta action.
-		$this->forget_meta_route( $meta_id, $post_id, $meta_key, get_post_meta( $post_id, $meta_key, true ) );
-	}
+	private function save_translation_field( $post_id, $field, $lang, $value ) {
+		$key = '_multilang_' . $field . '_' . $lang;
 
-	/**
-	 * Drop the cached routes and figures a translation meta value stands for.
-	 *
-	 * Every write path reaches here, the meta boxes included, so a slug changed
-	 * by WP-CLI or an importer stops resolving the moment it changes rather
-	 * than an hour later.
-	 *
-	 * @param int|array $meta_ids   Row or rows affected. Unused; the key and entry name the route.
-	 * @param int       $post_id    Entry the meta belongs to.
-	 * @param string    $meta_key   Meta key written or deleted.
-	 * @param mixed     $meta_value Value written, or the value just deleted.
-	 */
-	public function forget_meta_route( $meta_ids, $post_id, $meta_key, $meta_value = '' ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Signature set by the post meta actions.
-		if ( ! preg_match( '/^_multilang_(title|content|slug)_([a-z]{2,5})$/', (string) $meta_key, $parts ) ) {
+		if ( '' === trim( $value ) ) {
+			delete_post_meta( $post_id, $key );
 			return;
 		}
 
-		$lang = $parts[2];
+		update_post_meta( $post_id, $key, wp_slash( $value ) );
+	}
 
-		if ( 'slug' === $parts[1] && is_scalar( $meta_value ) && '' !== (string) $meta_value ) {
-			wp_cache_delete( 'multilang_slug_' . md5( $lang . '_' . $meta_value ), 'multilify' );
+	/**
+	 * Keep an entry's name off the addresses translations already use.
+	 *
+	 * An entry created, renamed or restored later with a name equal to
+	 * another entry's translated slug took that address, or lost its own,
+	 * because the translated slug wins. A top-level entry named like a
+	 * language code had the language home's address and was never reached.
+	 * Every stored translated slug and old slug, in every language, is taken
+	 * except by the entry that owns it.
+	 *
+	 * @param string $slug        Slug WordPress settled on.
+	 * @param int    $post_id     Entry being saved.
+	 * @param string $post_status Its status. Unused.
+	 * @param string $post_type   Its type.
+	 * @param int    $post_parent Its parent.
+	 * @return string Slug, suffixed when a translation uses it.
+	 */
+	public function reserve_translated_slugs( $slug, $post_id, $post_status, $post_type, $post_parent ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed -- Signature set by the wp_unique_post_slug filter.
+		global $wpdb;
+
+		if ( '' === (string) $slug || ! in_array( $post_type, $this->get_translatable_post_types(), true ) ) {
+			return $slug;
 		}
 
-		// Text in a language puts the entry in that language's sitemap, and
-		// the settings page counts entries with a title.
-		wp_cache_delete( 'sitemap_ids_' . $lang, 'multilify' );
-		wp_cache_delete( 'translation_progress', 'multilify' );
-		wp_cache_delete( 'translatable_total', 'multilify' );
+		// A published entry keeps the name it already answers under: renaming
+		// it on a routine save would move a live address. A new entry has no ID
+		// yet, and get_post( 0 ) would read the global post instead.
+		$post = $post_id ? get_post( $post_id ) : null;
+
+		if ( $post instanceof WP_Post && 'publish' === $post->post_status && $post->post_name === $slug ) {
+			return $slug;
+		}
+
+		$like = $wpdb->esc_like( substr( $slug, 0, 190 ) ) . '%';
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$taken = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT meta_value FROM {$wpdb->postmeta} WHERE meta_key LIKE %s AND post_id <> %d AND meta_value LIKE %s",
+				$wpdb->esc_like( '_multilang_' ) . '%' . $wpdb->esc_like( 'slug_' ) . '%',
+				$post_id,
+				$like
+			)
+		);
+
+		if ( 0 === (int) $post_parent ) {
+			$taken = array_merge( $taken, wp_list_pluck( $this->get_languages(), 'code' ) );
+		}
+
+		if ( ! in_array( $slug, $taken, true ) ) {
+			return $slug;
+		}
+
+		// The suffixed name must stay unique among the entries of its type, as
+		// WordPress made the name asked for. Pages under another parent count
+		// too, which at worst skips a number.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$names = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT post_name FROM {$wpdb->posts} WHERE post_type = %s AND ID <> %d AND post_name LIKE %s",
+				$post_type,
+				$post_id,
+				$like
+			)
+		);
+
+		return $this->suffix_slug( $slug, array_merge( $taken, $names ) );
 	}
 
 	/**
-	 * Cache key holding whether an entry answers to an address under its own name.
+	 * Make a translated slug unique when it is written by another path.
 	 *
-	 * @param string $slug Slug the key is for.
-	 * @return string Cache key.
-	 */
-	private function own_slug_cache_key( $slug ) {
-		return 'multilify_own_slug_' . md5( (string) $slug );
-	}
-
-	/**
-	 * Drop every cached route an entry answers to.
+	 * A plugin that duplicates an entry copies every meta row, so the copy
+	 * shared the original's translated slugs and was unreachable in those
+	 * languages. The copy's slug is suffixed and the original keeps its own.
+	 * A slug the Translations box saved is unique already and is left as is.
 	 *
-	 * @param int|WP_Post $post Entry, or its ID.
+	 * The copy's old slugs are dropped when another entry holds them in that
+	 * language: the original's old address redirected to the copy otherwise.
+	 *
+	 * @param int    $meta_id    Row written.
+	 * @param int    $post_id    Entry the meta belongs to.
+	 * @param string $meta_key   Meta key written.
+	 * @param mixed  $meta_value Value written.
 	 */
-	public function forget_routes_for_post( $post ) {
-		$post = get_post( $post );
+	public function keep_translated_slug_unique( $meta_id, $post_id, $meta_key, $meta_value ) {
+		global $wpdb;
 
-		if ( ! $post instanceof WP_Post ) {
+		$prefix     = '_multilang_slug_';
+		$old_prefix = '_multilang_old_slug_';
+
+		if ( ! is_string( $meta_value ) || '' === $meta_value ) {
 			return;
 		}
 
-		if ( '' !== (string) $post->post_name ) {
-			wp_cache_delete( $this->own_slug_cache_key( $post->post_name ), 'multilify' );
-		}
+		if ( 0 === strpos( (string) $meta_key, $old_prefix ) ) {
+			$lang = substr( $meta_key, strlen( $old_prefix ) );
 
-		foreach ( $this->get_languages() as $language ) {
-			$slug = (string) get_post_meta( $post->ID, '_multilang_slug_' . $language['code'], true );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$owner = $wpdb->get_var(
+				$wpdb->prepare(
+					"SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key IN ( %s, %s ) AND post_id <> %d AND meta_value = %s LIMIT 1",
+					$prefix . $lang,
+					$old_prefix . $lang,
+					$post_id,
+					$meta_value
+				)
+			);
 
-			if ( '' !== $slug ) {
-				wp_cache_delete( 'multilang_slug_' . md5( $language['code'] . '_' . $slug ), 'multilify' );
+			if ( $owner ) {
+				delete_metadata_by_mid( 'post', $meta_id );
 			}
 
-			// The sitemap lists published entries, so one that was trashed,
-			// restored or deleted changes the list for every language.
-			wp_cache_delete( 'sitemap_ids_' . $language['code'], 'multilify' );
+			return;
 		}
 
-		// The settings page reports completion from these counts.
-		wp_cache_delete( 'translation_progress', 'multilify' );
-		wp_cache_delete( 'translatable_total', 'multilify' );
+		if ( 0 !== strpos( (string) $meta_key, $prefix ) ) {
+			return;
+		}
+
+		$unique = $this->unique_translated_slug( $meta_value, substr( $meta_key, strlen( $prefix ) ), (int) $post_id );
+
+		if ( $unique !== $meta_value ) {
+			update_post_meta( $post_id, $meta_key, $unique );
+		}
+	}
+
+	/**
+	 * Send an old translated address on to the entry's current one.
+	 *
+	 * A renamed translation's indexed and shared links answered with a 404,
+	 * while WordPress redirects a renamed post's old name. Only a request
+	 * that found nothing is looked at, and only a GET or HEAD.
+	 */
+	public function redirect_old_translated_slug() {
+		global $wpdb;
+
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '';
+
+		if ( ! is_404() || ! in_array( $method, array( 'GET', 'HEAD' ), true ) ) {
+			return;
+		}
+
+		list( $prefixed, $lang ) = $this->request_language();
+		$segments                = array_values( array_filter( array_map( 'sanitize_title', $this->get_request_path_segments() ) ) );
+
+		if ( $prefixed ) {
+			array_shift( $segments );
+		}
+
+		if ( empty( $segments ) ) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$post_id = (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT pm.post_id FROM {$wpdb->postmeta} pm
+				INNER JOIN {$wpdb->posts} p ON pm.post_id = p.ID
+				WHERE pm.meta_key = %s AND pm.meta_value = %s AND p.post_status = 'publish'
+				ORDER BY pm.meta_id ASC LIMIT 1",
+				'_multilang_old_slug_' . $lang,
+				end( $segments )
+			)
+		);
+
+		if ( ! $post_id ) {
+			return;
+		}
+
+		// Only the old name is replaced: the path before it must be the one the
+		// entry answers under, and the target must be another address. A
+		// missing category, author or date path that merely ended in an old
+		// slug was sent to an unrelated entry. The query vars cannot tell them
+		// apart: a nested page's old address fails to parse just like those.
+		$target = $this->get_language_url( $lang, $post_id );
+		$path   = array_values( array_filter( explode( '/', (string) wp_parse_url( $target, PHP_URL_PATH ) ) ) );
+		$own    = array_slice( $path, count( array_filter( explode( '/', (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ) ) ) ) );
+
+		if ( $lang !== $this->get_default_language() ) {
+			array_shift( $own );
+		}
+
+		// A request shorter or longer than the entry's own path was never one of its addresses.
+		if ( count( $own ) !== count( $segments ) || array_slice( $own, 0, -1 ) !== array_slice( $segments, 0, -1 ) || end( $own ) === end( $segments ) ) {
+			return;
+		}
+
+		wp_safe_redirect( $target, 301 );
+		exit;
+	}
+
+	/**
+	 * Key a cached value to the current state of the site's entries.
+	 *
+	 * A write that can change an answer moves a timestamp on instead of
+	 * deleting the keys it knows about, so nothing written past the plugin's
+	 * own hooks can leave a stale route behind: a rename while the plugin was
+	 * inactive, delete_post_meta_by_key() or an uninstall and reinstall.
+	 * WordPress moves the posts timestamp on every change to an entry, which
+	 * covers renames, trash, status, type and password changes.
+	 *
+	 * @param string $key Cache key.
+	 * @return string Key that changes whenever the answer may have changed.
+	 */
+	public function cache_key( $key ) {
+		return $key . ':' . wp_cache_get_last_changed( 'multilify' ) . ':' . wp_cache_get_last_changed( 'posts' );
+	}
+
+	/**
+	 * Invalidate every value the plugin keeps in the object cache.
+	 */
+	public function forget_cached() {
+		wp_cache_set( 'last_changed', microtime(), 'multilify' );
+	}
+
+	/**
+	 * Invalidate the cache when a translation is written, by any path.
+	 *
+	 * @param int|array $meta_ids Rows affected. Unused.
+	 * @param int       $post_id  Entry the meta belongs to. Unused.
+	 * @param string    $meta_key Meta key written or deleted.
+	 */
+	public function forget_translation_meta( $meta_ids, $post_id, $meta_key ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed -- Signature set by the post meta actions.
+		if ( 0 === strpos( (string) $meta_key, '_multilang_' ) ) {
+			$this->forget_cached();
+		}
+	}
+
+	/**
+	 * Read one field of an entry's translation.
+	 *
+	 * A value of nothing but whitespace counts as no translation: shown, it
+	 * blanked the title or the whole page.
+	 *
+	 * @param int    $post_id Entry.
+	 * @param string $field   Field name: title, content or slug.
+	 * @param string $lang    Language code.
+	 * @return string Stored value, or an empty string when there is none.
+	 */
+	public function get_translation( $post_id, $field, $lang ) {
+		$value = get_post_meta( $post_id, '_multilang_' . $field . '_' . $lang, true );
+
+		return is_string( $value ) && '' !== trim( $value ) ? $value : '';
 	}
 
 	/**
@@ -1327,6 +1573,12 @@ class Multilify {
 			return $continue;
 		}
 
+		// The filter also fires on admin screens, where the list tables paid
+		// two slug lookups for the address wp-admin/edit.php on every load.
+		if ( is_admin() ) {
+			return $continue;
+		}
+
 		$segments = $this->get_request_path_segments();
 
 		list( $prefixed, $lang ) = $this->request_language();
@@ -1335,30 +1587,44 @@ class Multilify {
 			array_shift( $segments );
 		}
 
+		// A rewrite endpoint (an account page's /orders/5/) is set aside while
+		// the entry's own path is mapped. Under a prefix it has no rule, so it
+		// is put back on the request filter; without one it goes back on the
+		// address below, where core's own endpoint rules read it.
+		$endpoint = $this->split_endpoint_tail( $lang, $segments );
+
+		if ( $endpoint ) {
+			$segments = $endpoint['segments'];
+		}
+
+		$path = '';
+
 		// Only a nested path needs this; a single segment is resolved later on
 		// the request filter, and rewriting it here would fight the canonical
-		// redirect and loop.
-		if ( count( $segments ) < 2 ) {
-			return $continue;
+		// redirect and loop. Archives, feeds and the REST API are WordPress' own
+		// addresses: every segment of one cost a postmeta lookup on each
+		// request, a REST call from the block editor included, and none of them
+		// can be an entry.
+		if ( count( $segments ) > 1 && ! $this->is_core_route_segment( $segments[0] ) ) {
+			$requested = implode( '/', array_map( 'sanitize_title', $segments ) );
+			$path      = $this->translate_request_path( $lang, $requested, $prefixed );
 		}
 
-		// Archives, feeds and the REST API are WordPress' own addresses. Every
-		// segment of one cost a postmeta lookup on each request, a REST call
-		// from the block editor included, and none of them can be an entry.
-		if ( $this->is_core_route_segment( $segments[0] ) ) {
-			return $continue;
+		if ( '' === $path && $endpoint && $prefixed ) {
+			$path = trim( $lang . '/' . implode( '/', $segments ), '/' );
 		}
-
-		$requested = implode( '/', array_map( 'sanitize_title', $segments ) );
-		$path      = $this->translate_request_path( $lang, $requested, $prefixed );
 
 		if ( '' === $path ) {
 			return $continue;
 		}
 
-		// Rewrite what core is about to match, keeping the language prefix.
-		// PATH_INFO takes precedence over REQUEST_URI, so both have to move.
-		$translated = ( $prefixed ? '/' . $lang : '' ) . '/' . $path . '/';
+		if ( $endpoint && ! $prefixed ) {
+			$path .= '/' . $endpoint['name'] . ( '' !== $endpoint['value'] ? '/' . $endpoint['value'] : '' );
+		}
+
+		// Rewrite what core is about to match. PATH_INFO takes precedence over
+		// REQUEST_URI, so both have to move.
+		$translated = '/' . $path . '/';
 
 		// On a subdirectory install core strips the directory from the front
 		// of REQUEST_URI by pattern, so a path handed over without it loses
@@ -1472,38 +1738,71 @@ class Multilify {
 	/**
 	 * Work out the real path a translated request should be matched against.
 	 *
+	 * A page keeps the language prefix and is matched by the plugin's own
+	 * rules. Any other hierarchical type is handed over at its own default
+	 * address, /guides/parent/child/, because only pages are validated while
+	 * rules are matched and the prefixed catch-all rule turned every child of
+	 * such a type into a 404. The language is still read from the address the
+	 * visitor asked for.
+	 *
 	 * @param string $lang      Language the path is written in.
 	 * @param string $requested Requested path, without surrounding slashes.
 	 * @param bool   $prefixed  Whether the address carried a language prefix.
-	 * @return string Path to match instead, or an empty string to leave the request alone.
+	 * @return string Path to match instead, without surrounding slashes, or an empty string to leave the request alone.
 	 */
 	private function translate_request_path( $lang, $requested, $prefixed ) {
+		global $wp_rewrite;
+
 		foreach ( $this->request_path_readings( $requested ) as $reading ) {
 			list( $head, $tail ) = $reading;
 
-			$resolved = $this->resolve_translated_path( $lang, $head );
+			$resolved  = $this->resolve_translated_path( $lang, $head );
+			$unchanged = $resolved['path'] === $head;
 
-			if ( '' === $resolved['path'] || $resolved['path'] === $head ) {
+			// An unprefixed path nothing maps is core's own address.
+			if ( '' === $resolved['path'] || ( $unchanged && ! $prefixed ) ) {
 				continue;
 			}
 
 			if ( $resolved['entry'] ) {
-				if ( ! is_post_type_hierarchical( $resolved['entry']->post_type ) ) {
+				$post_type = $resolved['entry']->post_type;
+
+				if ( ! is_post_type_hierarchical( $post_type ) ) {
 					continue;
 				}
-			} elseif ( ! $this->path_names_a_page( $resolved['path'] ) ) {
+			} else {
 				// Only ancestors were mapped back, so the result is a guess until
 				// a real page answers to it.
+				$post_type = $this->path_names_a_page( $resolved['path'] );
+
+				if ( '' === $post_type ) {
+					continue;
+				}
+			}
+
+			// A page at its own path is matched by the prefixed page rule as it
+			// stands. Any other type is not: a guide with no translated segment
+			// at all, /tr/guide/child/, was a 404 under the prefix.
+			if ( $unchanged && 'page' === $post_type ) {
 				continue;
 			}
 
 			// Without a prefix the address belongs to the default language, so an
 			// entry that answers to it under its own name keeps it.
-			if ( ! $prefixed && $this->slug_belongs_to_an_entry( $resolved['slug'] ) ) {
+			$own_id = $resolved['entry'] ? (int) $resolved['entry']->ID : 0;
+
+			if ( ! $prefixed && $this->slug_belongs_to_an_entry( $resolved['slug'], $own_id ) ) {
 				continue;
 			}
 
-			return $resolved['path'] . ( '' !== $tail ? '/' . $tail : '' );
+			$path      = $resolved['path'] . ( '' !== $tail ? '/' . $tail : '' );
+			$permalink = 'page' !== $post_type && $wp_rewrite instanceof WP_Rewrite ? $wp_rewrite->get_extra_permastruct( $post_type ) : false;
+
+			if ( $permalink ) {
+				return trim( str_replace( '%' . $post_type . '%', $path, $permalink ), '/' );
+			}
+
+			return ( $prefixed ? $lang . '/' : '' ) . $path;
 		}
 
 		return '';
@@ -1544,19 +1843,21 @@ class Multilify {
 	 * @return array Query variables with translated slugs resolved.
 	 */
 	public function filter_request( $query_vars ) {
-		if ( ! isset( $query_vars['name'] ) && ! isset( $query_vars['pagename'] ) ) {
-			return $this->route_language_front_page( $query_vars );
-		}
-
 		// The address decides the language, never the lang query variable:
 		// that one is public, so ?lang=de on a Turkish address arrived here and
-		// looked the Turkish slug up in German, which was a 404.
+		// looked the Turkish slug up in German, which was a 404, and /tr/?lang=
+		// listed the latest posts where the static front page belonged.
 		list( $prefixed, $lang ) = $this->request_language();
 
 		if ( $prefixed ) {
 			$query_vars['lang'] = $lang;
+			$query_vars         = $this->add_endpoint_query_var( $query_vars, $lang );
 		} else {
 			unset( $query_vars['lang'] );
+		}
+
+		if ( ! isset( $query_vars['name'] ) && ! isset( $query_vars['pagename'] ) ) {
+			return $this->route_language_front_page( $query_vars );
 		}
 
 		$path = isset( $query_vars['name'] ) ? $query_vars['name'] : $query_vars['pagename'];
@@ -1574,9 +1875,32 @@ class Multilify {
 		}
 
 		// /tr/wp-json/ and /tr/2026/ match the flat rule as an entry called
-		// wp-json or 2026. Neither can be one, so the lookups are skipped.
+		// wp-json or 2026. Neither can be one, so the translated lookups are
+		// skipped, but an untranslated page that really carries such a name,
+		// /tr/category/, still answers.
 		if ( $prefixed && $this->is_core_route_segment( strtok( $path, '/' ) ) ) {
-			return $query_vars;
+			return isset( $query_vars['name'] ) ? $this->route_untranslated_entry( $query_vars, $path ) : $query_vars;
+		}
+
+		// Without verbose page rules core never checks a page path while
+		// matching, so the catch-all rule wins over the /{lang}/entry/N/ rules
+		// and page 2 of an entry arrived as a child page called 2, which then
+		// redirected to an unrelated page. A real page at the whole path wins.
+		if ( isset( $query_vars['pagename'] ) && empty( $query_vars['page'] ) && preg_match( '#^(.+)/([0-9]+)$#', $path, $numbered ) ) {
+			$literal = $this->resolve_translated_path( $lang, $path );
+
+			if ( ! $literal['entry'] && '' === $this->path_names_a_page( $literal['path'] ) ) {
+				$path               = $numbered[1];
+				$query_vars['page'] = $numbered[2];
+
+				// A flat entry goes through name, as its own rule would send it.
+				if ( false === strpos( $path, '/' ) ) {
+					$query_vars['name'] = $path;
+					unset( $query_vars['pagename'] );
+				} else {
+					$query_vars['pagename'] = $path;
+				}
+			}
 		}
 
 		$resolved = $this->resolve_translated_path( $lang, $path );
@@ -1584,9 +1908,11 @@ class Multilify {
 
 		if ( ! $entry ) {
 			// A partially translated tree keeps an untranslated entry under
-			// translated ancestors, so only the ancestors are mapped back.
-			if ( isset( $query_vars['pagename'] ) && $resolved['path'] !== $path ) {
-				$query_vars['pagename'] = $resolved['path'];
+			// translated ancestors, so only the ancestors are mapped back. A
+			// posts page nested under a parent lands here too, and its list
+			// pages redirected to the first one without the page to paged swap.
+			if ( isset( $query_vars['pagename'] ) ) {
+				$query_vars = $this->aim_at_hierarchical_entry( $query_vars, 'page', $resolved['path'] );
 			}
 
 			// The flat rule asks for a post by this name, so an untranslated
@@ -1600,18 +1926,12 @@ class Multilify {
 		}
 
 		// An entry that answers to this address under its own name keeps it.
-		if ( ! $prefixed && $this->slug_belongs_to_an_entry( $resolved['slug'] ) ) {
+		if ( ! $prefixed && $this->slug_belongs_to_an_entry( $resolved['slug'], (int) $entry->ID ) ) {
 			return $query_vars;
 		}
 
 		if ( is_post_type_hierarchical( $entry->post_type ) ) {
-			$query_vars['pagename'] = $resolved['path'];
-			unset( $query_vars['name'] );
-
-			// A non-page hierarchical type needs its own query var to resolve.
-			if ( 'page' !== $entry->post_type ) {
-				$query_vars['post_type'] = $entry->post_type;
-			}
+			$query_vars = $this->aim_at_hierarchical_entry( $query_vars, $entry->post_type, $resolved['path'] );
 		} else {
 			$query_vars['name'] = $entry->post_name;
 			unset( $query_vars['pagename'] );
@@ -1758,13 +2078,10 @@ class Multilify {
 			}
 
 			if ( is_post_type_hierarchical( $type ) ) {
-				$query_vars['pagename'] = $path;
-				unset( $query_vars['name'] );
+				return $this->aim_at_hierarchical_entry( $query_vars, $type, $path );
 			}
 
-			if ( 'page' !== $type ) {
-				$query_vars['post_type'] = $type;
-			}
+			$query_vars['post_type'] = $type;
 
 			return $query_vars;
 		}
@@ -1793,11 +2110,27 @@ class Multilify {
 			'slug'  => $slug,
 		);
 
-		if ( '' === $slug ) {
+		// Every segment costs a lookup, so one request with a thousand segments
+		// ran a thousand queries. The plugin never prints a path deeper than an
+		// entry under twenty ancestors (build_translated_path_for()), so a
+		// longer one is not a translated path.
+		if ( '' === $slug || count( $segments ) > 21 ) {
 			return $resolved;
 		}
 
 		$entry = $this->lookup_translated_slug( $lang, $slug );
+
+		// A language with no slug of its own for an entry links it by the
+		// default language's public slug, so that address has to answer too,
+		// unless another entry carries that slug as its own name: that entry
+		// keeps /tr/name/ as it keeps /name/.
+		if ( ! $entry && $lang !== $this->get_default_language() ) {
+			$entry = $this->lookup_translated_slug( $this->get_default_language(), $slug );
+
+			if ( $entry && ( '' !== $this->get_translation( $entry->ID, 'slug', $lang ) || $this->slug_belongs_to_an_entry( $slug, (int) $entry->ID ) ) ) {
+				$entry = null;
+			}
+		}
 
 		if ( $entry ) {
 			$real_path = is_post_type_hierarchical( $entry->post_type )
@@ -1853,14 +2186,17 @@ class Multilify {
 	}
 
 	/**
-	 * Whether a real hierarchical entry lives at this path.
+	 * Find which hierarchical type has a real entry at this path.
 	 *
 	 * @param string $path Path without surrounding slashes.
-	 * @return bool
+	 * @return string Post type of the entry, or an empty string when none lives there.
 	 */
 	private function path_names_a_page( $path ) {
-		if ( '' === $path ) {
-			return false;
+		// Deeper than resolve_translated_path() looks up, so not an entry the
+		// plugin prints; this also keeps a thousand-segment request from
+		// reaching get_page_by_path() once per hierarchical type.
+		if ( '' === $path || substr_count( $path, '/' ) > 20 ) {
+			return '';
 		}
 
 		foreach ( $this->get_translatable_post_types() as $post_type ) {
@@ -1869,40 +2205,51 @@ class Multilify {
 			}
 
 			if ( get_page_by_path( $path, OBJECT, $post_type ) instanceof WP_Post ) {
-				return true;
+				return $post_type;
 			}
 		}
 
-		return false;
+		return '';
 	}
 
 	/**
 	 * Whether a published entry already answers to this slug under its own name.
 	 *
-	 * Only consulted for an address with no language prefix, so an entry never
-	 * loses its own URL to another entry's translated slug.
+	 * Consulted for an address with no language prefix, and for the default
+	 * slug a prefixed address falls back to, so an entry never loses its own
+	 * URL to another entry's translated slug.
 	 *
-	 * @param string $slug Slug taken from the request.
+	 * Only types with an address of their own count: a navigation menu or a
+	 * reusable block named like a default-language slug turned that slug into
+	 * a 404. The entry the address resolved to never counts against itself,
+	 * or a child page whose default slug is its own name had no address.
+	 *
+	 * @param string $slug       Slug taken from the request.
+	 * @param int    $exclude_id Entry the address resolved to, or 0.
 	 * @return bool
 	 */
-	private function slug_belongs_to_an_entry( $slug ) {
+	private function slug_belongs_to_an_entry( $slug, $exclude_id = 0 ) {
 		global $wpdb;
 
 		if ( '' === $slug ) {
 			return false;
 		}
 
-		$cache_key = $this->own_slug_cache_key( $slug );
-		$cached    = wp_cache_get( $cache_key, 'multilify' );
+		$post_types = array_values( get_post_types( array( 'public' => true ) ) );
+		$cache_key  = $this->cache_key( 'own_slug_' . md5( $slug . '|' . (int) $exclude_id . '|' . implode( ',', $post_types ) ) );
+		$cached     = wp_cache_get( $cache_key, 'multilify' );
 
 		if ( false === $cached ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$type_placeholders = implode( ', ', array_fill( 0, count( $post_types ), '%s' ) );
+
+			// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- One %s per public post type, built above, and their values passed as one array.
 			$cached = (int) $wpdb->get_var(
 				$wpdb->prepare(
-					"SELECT COUNT(1) FROM {$wpdb->posts} WHERE post_name = %s AND post_status = 'publish' LIMIT 1",
-					$slug
+					"SELECT COUNT(1) FROM {$wpdb->posts} WHERE post_name = %s AND post_status = 'publish' AND ID <> %d AND post_type IN ( {$type_placeholders} ) LIMIT 1",
+					array_merge( array( $slug, (int) $exclude_id ), $post_types )
 				)
 			);
+			// phpcs:enable
 
 			// Any visitor can mint a miss, so a miss is kept for minutes, not an hour.
 			wp_cache_set( $cache_key, $cached, 'multilify', $cached > 0 ? HOUR_IN_SECONDS : 5 * MINUTE_IN_SECONDS );
@@ -1924,7 +2271,7 @@ class Multilify {
 	private function lookup_translated_slug( $lang, $slug ) {
 		global $wpdb;
 
-		$cache_key   = 'multilang_slug_' . md5( $lang . '_' . $slug );
+		$cache_key   = $this->cache_key( 'slug_' . md5( $lang . '_' . $slug ) );
 		$cached_data = wp_cache_get( $cache_key, 'multilify' );
 
 		if ( false === $cached_data ) {
@@ -1960,10 +2307,205 @@ class Multilify {
 	}
 
 	/**
+	 * Aim the query variables at a hierarchical entry by its real path.
+	 *
+	 * A page goes through pagename. Any other hierarchical type is asked for
+	 * the way core's own rule for that type asks for it, by name and its own
+	 * query variable: through pagename it was treated as a page.
+	 *
+	 * The posts page lists entries, so /{lang}/posts-page/page/2/ is page 2 of
+	 * the list, as on core's own posts page, and not the second part of a
+	 * page. Read as a part, it redirected back to the first page.
+	 *
+	 * @param array  $query_vars Query variables for the current request.
+	 * @param string $post_type  Post type of the entry.
+	 * @param string $path       Real path of the entry, without surrounding slashes.
+	 * @return array Query variables aimed at the entry.
+	 */
+	private function aim_at_hierarchical_entry( $query_vars, $post_type, $path ) {
+		if ( 'page' === $post_type ) {
+			$query_vars['pagename'] = $path;
+			unset( $query_vars['name'] );
+
+			$posts_page = 'page' === get_option( 'show_on_front' ) ? (int) get_option( 'page_for_posts' ) : 0;
+
+			if ( ! empty( $query_vars['page'] ) && $posts_page && get_page_uri( $posts_page ) === $path ) {
+				$segments        = $this->get_request_path_segments();
+				$pagination_base = $GLOBALS['wp_rewrite'] instanceof WP_Rewrite ? $GLOBALS['wp_rewrite']->pagination_base : 'page';
+
+				if ( count( $segments ) > 2 && $pagination_base === $segments[ count( $segments ) - 2 ] ) {
+					$query_vars['paged'] = $query_vars['page'];
+					unset( $query_vars['page'] );
+				}
+			}
+
+			return $query_vars;
+		}
+
+		$query_vars['post_type'] = $post_type;
+		$query_vars['name']      = $path;
+		unset( $query_vars['pagename'] );
+
+		$post_type_object = get_post_type_object( $post_type );
+
+		if ( $post_type_object && $post_type_object->query_var ) {
+			$query_vars[ $post_type_object->query_var ] = $path;
+		}
+
+		return $query_vars;
+	}
+
+	/**
+	 * Find a rewrite endpoint at the end of a request path.
+	 *
+	 * Endpoints such as an account page's /orders/5/ are registered for the
+	 * unprefixed addresses only, so under a prefix the entry has to be
+	 * resolved without them and the endpoint added back afterward. A
+	 * translated path carries them too, and core cannot read one before the
+	 * path is mapped back.
+	 *
+	 * An entry at the whole path keeps it: a page whose Turkish slug is
+	 * orders was answered by its parent with an empty endpoint. The endpoint
+	 * must also be registered for the kind of entry before it, or a posts-only
+	 * endpoint answered on pages, which the default language refuses.
+	 *
+	 * @param string $lang     Language the path is written in.
+	 * @param array  $segments Path segments after the language prefix.
+	 * @return array|null The segments before the endpoint, its name, query variable and value, or null when the path carries none.
+	 */
+	private function split_endpoint_tail( $lang, $segments ) {
+		global $wp_rewrite;
+
+		$segments = array_values( array_filter( $segments, 'strlen' ) );
+
+		if ( ! $wp_rewrite instanceof WP_Rewrite || empty( $wp_rewrite->endpoints ) || ! array_intersect( $segments, wp_list_pluck( $wp_rewrite->endpoints, 1 ) ) ) {
+			return null;
+		}
+
+		if ( '' !== $this->request_path_post_type( $lang, implode( '/', $segments ) ) ) {
+			return null;
+		}
+
+		// /tr/search/orders/ is a search, not an endpoint of an entry.
+		$core_route = $this->is_core_route_segment( $segments[0] );
+
+		foreach ( $segments as $index => $segment ) {
+			if ( $index > 0 && $core_route ) {
+				return null;
+			}
+
+			foreach ( $wp_rewrite->endpoints as $endpoint ) {
+				list( $places, $name, $query_var ) = $endpoint;
+
+				if ( $name !== $segment || ! $query_var ) {
+					continue;
+				}
+
+				// The masks core gives a page and a post type's own permastruct.
+				$mask      = EP_ROOT;
+				$post_type = 0 === $index ? '' : $this->request_path_post_type( $lang, implode( '/', array_slice( $segments, 0, $index ) ) );
+
+				if ( 'page' === $post_type ) {
+					$mask = EP_PAGES;
+				} elseif ( '' !== $post_type ) {
+					$object = get_post_type_object( $post_type );
+					$mask   = $object && is_array( $object->rewrite ) && isset( $object->rewrite['ep_mask'] ) ? (int) $object->rewrite['ep_mask'] : EP_PERMALINK;
+				} elseif ( 0 !== $index ) {
+					$mask = 0;
+				}
+
+				if ( ! ( $places & $mask ) ) {
+					continue;
+				}
+
+				return array(
+					'segments'  => array_slice( $segments, 0, $index ),
+					'name'      => $name,
+					'query_var' => $query_var,
+					'value'     => implode( '/', array_slice( $segments, $index + 1 ) ),
+				);
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Put a rewrite endpoint set aside by resolve_translated_request() back.
+	 *
+	 * @param array  $query_vars Query variables for the current request.
+	 * @param string $lang       Language of the request.
+	 * @return array Query variables with the endpoint's variable when the address carries one.
+	 */
+	private function add_endpoint_query_var( $query_vars, $lang ) {
+		$segments = $this->get_request_path_segments();
+
+		array_shift( $segments );
+
+		$endpoint = $this->split_endpoint_tail( $lang, $segments );
+
+		if ( $endpoint && ! isset( $query_vars[ $endpoint['query_var'] ] ) ) {
+			$query_vars[ $endpoint['query_var'] ] = $endpoint['value'];
+		}
+
+		return $query_vars;
+	}
+
+	/**
+	 * Find the post type of the entry a request path names in a language.
+	 *
+	 * @param string $lang Language the path is written in.
+	 * @param string $path Path without surrounding slashes.
+	 * @return string Post type of the entry, or an empty string when none lives there.
+	 */
+	private function request_path_post_type( $lang, $path ) {
+		if ( '' === $path ) {
+			return '';
+		}
+
+		$resolved = $this->resolve_translated_path( $lang, $path );
+
+		// The last segment finds a translated entry wherever it sits, so the
+		// entry only lives here when what comes before it maps to its parent.
+		// Otherwise /tr/book/orders/ read as the page translated as orders.
+		if ( $resolved['entry'] ) {
+			$parent      = false !== strrpos( $path, '/' ) ? substr( $path, 0, strrpos( $path, '/' ) ) : '';
+			$real_parent = false !== strrpos( $resolved['path'], '/' ) ? substr( $resolved['path'], 0, strrpos( $resolved['path'], '/' ) ) : '';
+			$mapped      = '' !== $parent ? $this->resolve_translated_path( $lang, $parent ) : array( 'path' => '' );
+
+			return $mapped['path'] === $real_parent ? $resolved['entry']->post_type : '';
+		}
+
+		$post_type = $this->path_names_a_page( $resolved['path'] );
+
+		if ( '' !== $post_type || false !== strpos( $resolved['path'], '/' ) ) {
+			return $post_type;
+		}
+
+		// A flat entry with no translated slug, a post under its own name.
+		foreach ( $this->get_translatable_post_types() as $type ) {
+			if ( is_post_type_hierarchical( $type ) ) {
+				continue;
+			}
+
+			$entry = get_page_by_path( $resolved['path'], OBJECT, $type );
+
+			if ( $entry instanceof WP_Post && in_array( $entry->post_status, array( 'publish', 'private' ), true ) ) {
+				return $type;
+			}
+		}
+
+		return '';
+	}
+
+	/**
 	 * Setup rewrite rules
 	 */
 	public function setup_rewrite_rules() {
-		$languages = $this->get_languages();
+		global $wp_rewrite;
+
+		$languages     = $this->get_languages();
+		$comments_base = $wp_rewrite instanceof WP_Rewrite && $wp_rewrite->comments_base ? preg_quote( $wp_rewrite->comments_base, '#' ) : 'comments';
 
 		// Rules from an earlier call, on another site of a network for one,
 		// would otherwise be written into this site's stored rules.
@@ -1995,6 +2537,21 @@ class Multilify {
 			add_rewrite_rule(
 				'^' . $lang_code . '/feed/?$',
 				'index.php?feed=feed&lang=' . $lang_code,
+				'top'
+			);
+
+			// The site's comment feed: /{lang}/comments/feed/ and its typed
+			// forms, as core routes them. Without these the entry feed rules
+			// below read comments as an entry's name and answered with an
+			// empty feed for an entry that does not exist.
+			add_rewrite_rule(
+				'^' . $lang_code . '/' . $comments_base . '/feed/(feed|rdf|rss|rss2|atom)/?$',
+				'index.php?feed=$matches[1]&withcomments=1&lang=' . $lang_code,
+				'top'
+			);
+			add_rewrite_rule(
+				'^' . $lang_code . '/' . $comments_base . '/(feed|rdf|rss|rss2|atom)/?$',
+				'index.php?feed=$matches[1]&withcomments=1&lang=' . $lang_code,
 				'top'
 			);
 
@@ -2311,9 +2868,8 @@ class Multilify {
 		$carried = array_diff( array_keys( (array) $query->query ), array( 'lang', 'paged', 'page', 'feed' ) );
 
 		if ( empty( $carried ) ) {
-			$query->is_home       = true;
-			$query->is_front_page = true;
-			$query->is_404        = false;
+			$query->is_home = true;
+			$query->is_404  = false;
 		}
 
 		return $query;
@@ -2331,20 +2887,9 @@ class Multilify {
 			return $title;
 		}
 
-		$lang             = $this->get_current_language();
-		$translated_title = get_post_meta( $post_id, '_multilang_title_' . $lang, true );
+		$translated_title = $this->translated_title( $post_id, $title );
 
-		/**
-		 * Filter the translated post title before it is displayed.
-		 *
-		 * @param string $translated_title Stored translation, empty when untranslated.
-		 * @param string $title            Original post title.
-		 * @param int    $post_id          Post being displayed.
-		 * @param string $lang             Active language code.
-		 */
-		$translated_title = apply_filters( 'multilify_translated_title', $translated_title, $title, $post_id, $lang );
-
-		if ( ! empty( $translated_title ) ) {
+		if ( '' !== $translated_title ) {
 			return $this->format_title_like_core( $translated_title, $post_id );
 		}
 
@@ -2389,51 +2934,35 @@ class Multilify {
 	}
 
 	/**
-	 * Filter post content
+	 * Translate the current entry's text when it reaches the_content unsplit.
 	 *
-	 * @param string $content Original post content.
-	 * @return string Translated content when available, original content otherwise.
+	 * The translation normally enters through content_pagination (see
+	 * filter_content_pagination()), so the_content already receives the
+	 * translated part. This covers code that passes the entry's stored text to
+	 * the_content itself. Any other text is left alone: replacing every string
+	 * while a translated entry was the global post printed that entry's text
+	 * in a related-posts section or a theme section showing another page.
+	 *
+	 * @param string $content Content being filtered.
+	 * @return string Translated content when it is the current entry's own text.
 	 */
 	public function filter_content( $content ) {
 		if ( is_admin() ) {
 			return $content;
 		}
 
-		$post_id = get_the_ID();
-
-		// Outside the loop there is no reliable post to translate.
-		if ( ! $post_id ) {
-			return $content;
-		}
+		$post = get_post();
 
 		// A protected entry hands this filter WordPress' password form in
 		// place of its content. Returning the translation instead served the
 		// full text in every other language without the password.
-		if ( post_password_required( $post_id ) ) {
+		if ( ! $post instanceof WP_Post || $content !== $post->post_content || post_password_required( $post ) ) {
 			return $content;
 		}
 
-		// Feeds are translated like pages: a /{lang}/feed/ item already
-		// carried the translated title, and the source body under it made
-		// every item half one language and half another.
-		$lang               = $this->get_current_language();
-		$translated_content = get_post_meta( $post_id, '_multilang_content_' . $lang, true );
+		$translated_content = $this->translated_content( $post );
 
-		/**
-		 * Filter the translated post content before it is displayed.
-		 *
-		 * @param string $translated_content Stored translation, empty when untranslated.
-		 * @param string $content            Original post content.
-		 * @param int    $post_id            Post being displayed.
-		 * @param string $lang               Active language code.
-		 */
-		$translated_content = apply_filters( 'multilify_translated_content', $translated_content, $content, $post_id, $lang );
-
-		if ( ! empty( $translated_content ) ) {
-			return $translated_content;
-		}
-
-		return $content;
+		return '' !== $translated_content ? $translated_content : $content;
 	}
 
 	/**
@@ -2462,59 +2991,29 @@ class Multilify {
 			return $url;
 		}
 
-		$lang         = $this->get_current_language();
-		$default_lang = $this->get_default_language();
+		$lang = $this->get_current_language();
 
 		// The front page lives at the language home, never under its own slug.
 		if ( $post->ID === $this->front_page_id() ) {
-			return $lang === $default_lang ? $url : home_url( '/' . $lang . '/' );
+			return $lang === $this->get_default_language() ? $url : $this->get_language_url( $lang );
 		}
 
-		// Get custom slug for this language.
-		$custom_slug = get_post_meta( $post->ID, '_multilang_slug_' . $lang, true );
-
-		// The default language keeps WordPress' own URL so each post has a single canonical address.
-		if ( $lang === $default_lang && empty( $custom_slug ) ) {
-			return $url;
-		}
-
-		$path = $this->build_translated_path( $post, $custom_slug );
-
-		if ( '' === $path ) {
-			return $url;
-		}
-
-		if ( $lang === $default_lang ) {
-			return home_url( '/' . $path . '/' );
-		}
-
-		return home_url( '/' . $lang . '/' . $path . '/' );
-	}
-
-	/**
-	 * Build the path a translated permalink should point at.
-	 *
-	 * Keeps the ancestor segments of a hierarchical post so that a child page
-	 * resolves, and only swaps the post's own segment for the translated slug.
-	 *
-	 * @param WP_Post $post        Post the permalink belongs to.
-	 * @param string  $custom_slug Translated slug, empty when the post is untranslated.
-	 * @return string Path without surrounding slashes.
-	 */
-	private function build_translated_path( $post, $custom_slug ) {
-		return $this->build_translated_path_for( $post, $custom_slug, $this->get_current_language() );
+		return $this->translated_permalink( $post, $lang, $url );
 	}
 
 	/**
 	 * Build the path for a post in an explicit language.
 	 *
+	 * Keeps the ancestor segments of a hierarchical post so that a child page
+	 * resolves, each in the language's own form when it has one.
+	 *
 	 * @param WP_Post $post        Post the path is built for.
-	 * @param string  $custom_slug Translated slug, empty when the post is untranslated.
+	 * @param string  $custom_slug Translated slug, empty when the post has none in this language.
 	 * @param string  $lang_code   Language the ancestors should be resolved in.
 	 * @return string Path without surrounding slashes.
 	 */
 	private function build_translated_path_for( $post, $custom_slug, $lang_code ) {
-		$slug = ! empty( $custom_slug ) ? $custom_slug : $post->post_name;
+		$slug = '' !== (string) $custom_slug ? (string) $custom_slug : $this->entry_slug( $post, $lang_code );
 
 		if ( '' === $slug ) {
 			return '';
@@ -2536,11 +3035,238 @@ class Multilify {
 				break;
 			}
 
-			$ancestor_slug = get_post_meta( $ancestor->ID, '_multilang_slug_' . $lang_code, true );
-			array_unshift( $segments, ! empty( $ancestor_slug ) ? $ancestor_slug : $ancestor->post_name );
+			array_unshift( $segments, $this->entry_slug( $ancestor, $lang_code ) );
 
 			$parent = (int) $ancestor->post_parent;
 			++$guard;
+		}
+
+		return implode( '/', $segments );
+	}
+
+	/**
+	 * The slug an entry answers to in a language.
+	 *
+	 * A language without a slug of its own uses the one the default language
+	 * gave the entry, which is its public name: #105 internal-name renamed
+	 * public-name was linked as /tr/internal-name/ under every other language.
+	 *
+	 * @param WP_Post $post      Entry the slug belongs to.
+	 * @param string  $lang_code Language code.
+	 * @return string Slug, the entry's post_name when no language renamed it.
+	 */
+	private function entry_slug( $post, $lang_code ) {
+		$slug = $this->get_translation( $post->ID, 'slug', $lang_code );
+
+		if ( '' === $slug && $lang_code !== $this->get_default_language() ) {
+			$slug = $this->get_translation( $post->ID, 'slug', $this->get_default_language() );
+		}
+
+		return '' !== $slug ? $slug : (string) $post->post_name;
+	}
+
+	/**
+	 * Build an entry's address in a language.
+	 *
+	 * Every translated address the plugin prints or redirects to comes from
+	 * here, so they all follow the permalink structure: its trailing slash
+	 * (on /%postname% each slashed link answered 301), and index.php/ under
+	 * PATHINFO permalinks. A prefixed language keeps the flat
+	 * /{lang}/{path}/ form its rewrite rules expect.
+	 *
+	 * @param WP_Post $post     Entry of a translated post type.
+	 * @param string  $lang     Language code.
+	 * @param string  $core_url WordPress' own permalink for the entry, empty to fall back on the language home.
+	 * @return string Absolute URL.
+	 */
+	private function translated_permalink( $post, $lang, $core_url ) {
+		$own_slug = $this->get_translation( $post->ID, 'slug', $lang );
+
+		// Without a slug of its own the default language keeps WordPress'
+		// address. A child renamed only through its parent was printed as
+		// /about-us/kid-b/, which nothing resolves without a prefix.
+		if ( $lang === $this->get_default_language() ) {
+			return '' === $own_slug ? $core_url : $this->swap_entry_path( $post, $core_url, $this->build_translated_path_for( $post, $own_slug, $lang ) );
+		}
+
+		$path = $this->build_translated_path_for( $post, $own_slug, $lang );
+
+		// A draft never given a name has no path, and its preview link led to the language home.
+		if ( '' === $path ) {
+			return '' !== $core_url ? $core_url : $this->prefixed_url( $lang );
+		}
+
+		return $this->prefixed_url( $lang, $path, is_post_type_hierarchical( $post->post_type ) ? 'page' : 'single' );
+	}
+
+	/**
+	 * Build an address under a language prefix.
+	 *
+	 * @param string $lang_code Language code.
+	 * @param string $path      Path after the prefix, without surrounding slashes. Empty for the language home.
+	 * @param string $type      Kind of address, passed to user_trailingslashit().
+	 * @return string Absolute URL.
+	 */
+	private function prefixed_url( $lang_code, $path = '', $type = '' ) {
+		global $wp_rewrite;
+
+		// index.php/ under PATHINFO permalinks, where a server without rewrites
+		// can only reach WordPress through it.
+		$root = $wp_rewrite instanceof WP_Rewrite ? $wp_rewrite->root : '';
+		$base = '/' . $root . $lang_code . '/';
+
+		// The bare language home keeps its slash, as the bare site home does.
+		if ( '' === $path ) {
+			return home_url( $base );
+		}
+
+		return home_url( user_trailingslashit( $base . $path, $type ) );
+	}
+
+	/**
+	 * Put a translated path in place of the entry's own one inside its permalink.
+	 *
+	 * The default language has no prefix, so its address stays inside the
+	 * permalink structure. Built from the bare slug, it lost the structure's
+	 * front or %category%: under /blog/%postname%/ a renamed entry was printed
+	 * as /public-name/, a 404, and its real address redirected there.
+	 *
+	 * @param WP_Post $post     Entry the address belongs to.
+	 * @param string  $core_url WordPress' own permalink for the entry.
+	 * @param string  $path     Path the entry answers to, without surrounding slashes.
+	 * @return string The permalink with the path swapped, or the flat address when the structure does not carry the entry's name.
+	 */
+	private function swap_entry_path( $post, $core_url, $path ) {
+		global $wp_rewrite;
+
+		$hierarchical = is_post_type_hierarchical( $post->post_type );
+		$type         = $hierarchical ? 'page' : 'single';
+		$own          = $hierarchical ? (string) get_page_uri( $post ) : (string) $post->post_name;
+
+		if ( '' === $own || $own === $path ) {
+			return $core_url;
+		}
+
+		$length = strcspn( $core_url, '?#' );
+		$base   = untrailingslashit( substr( $core_url, 0, $length ) ) . '/';
+		$at     = strrpos( $base, '/' . $own . '/' );
+
+		// A structure such as /archives/%post_id% names no entry. The flat
+		// address resolves there, and without it the slug did nothing while
+		// /public-name stayed a second address of the entry.
+		if ( false === $at ) {
+			$root = $wp_rewrite instanceof WP_Rewrite ? $wp_rewrite->root : '';
+
+			return home_url( user_trailingslashit( '/' . $root . $path, $type ) );
+		}
+
+		$base = substr_replace( $base, '/' . $path . '/', $at, strlen( $own ) + 2 );
+
+		return user_trailingslashit( $base, $type ) . substr( $core_url, $length );
+	}
+
+	/**
+	 * Read an entry's permalink without the language applied.
+	 *
+	 * @param WP_Post $post Entry.
+	 * @return string WordPress' own permalink.
+	 */
+	private function core_permalink( $post ) {
+		$filters = array( 'post_link', 'page_link', 'post_type_link' );
+
+		foreach ( $filters as $filter ) {
+			remove_filter( $filter, array( $this, 'filter_permalink' ), 10 );
+		}
+
+		$permalink = (string) get_permalink( $post );
+
+		foreach ( $filters as $filter ) {
+			add_filter( $filter, array( $this, 'filter_permalink' ), 10, 2 );
+		}
+
+		return $permalink;
+	}
+
+	/**
+	 * Keep an attachment on WordPress' own address.
+	 *
+	 * WordPress builds an attachment link on the parent's permalink, which
+	 * carries the language by then, and an attachment has no address under a prefix:
+	 * a [gallery] on a Turkish entry linked /tr/ekimde-liman/harbor-photo/, a
+	 * 404, whether attachment pages are enabled or send on to the file.
+	 *
+	 * @param string $link    Attachment link as WordPress built it.
+	 * @param int    $post_id Attachment ID.
+	 * @return string Attachment link built on the parent's own permalink.
+	 */
+	public function filter_attachment_link( $link, $post_id ) {
+		$attachment = get_post( $post_id );
+		$parent     = $attachment instanceof WP_Post && $attachment->post_parent ? get_post( $attachment->post_parent ) : null;
+
+		if ( ! $parent instanceof WP_Post ) {
+			return $link;
+		}
+
+		// A page parent is read through _get_page_link(), which the language
+		// never touches, so only a link that starts with the filtered one moves.
+		$filtered = trailingslashit( (string) get_permalink( $parent ) );
+		$own      = trailingslashit( $this->core_permalink( $parent ) );
+
+		if ( $filtered === $own || 0 !== strpos( $link, $filtered ) ) {
+			return $link;
+		}
+
+		return $own . substr( $link, strlen( $filtered ) );
+	}
+
+	/**
+	 * Whether the request may be answered with a redirect.
+	 *
+	 * Only GET and HEAD, as in redirect_canonical(): a redirected POST loses
+	 * its body, so a form posting to the site root lost its submission.
+	 *
+	 * @return bool
+	 */
+	private function is_redirectable_request() {
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_key( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : 'GET';
+
+		return in_array( $method, array( 'GET', 'HEAD' ), true );
+	}
+
+	/**
+	 * Carry the request's query string over to a redirect target.
+	 *
+	 * Taken as it came: esc_url_raw() read a query holding a colon as a URL
+	 * of an unknown protocol and dropped it whole. wp_safe_redirect() still
+	 * cleans the address and keeps it on this site.
+	 *
+	 * @param string $target Redirect target without a query string.
+	 * @return string Target with the query string, when there is one.
+	 */
+	private function with_query_string( $target ) {
+		$query = isset( $_SERVER['QUERY_STRING'] ) ? (string) wp_unslash( $_SERVER['QUERY_STRING'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- wp_safe_redirect() sanitizes the whole address; sanitizing here mangled the query.
+
+		return '' !== $query ? $target . '?' . $query : $target;
+	}
+
+	/**
+	 * Join path segments for comparison, without the permalink root.
+	 *
+	 * Under PATHINFO permalinks an address opens with index.php/, which may
+	 * or may not have been read off the request already. Dropped on both
+	 * sides, a request and the address it is compared with always agree.
+	 *
+	 * @param array $segments Path segments below the home.
+	 * @return string Sanitized segments joined with slashes.
+	 */
+	private function path_below_root( $segments ) {
+		global $wp_rewrite;
+
+		$segments = array_values( array_filter( array_map( 'sanitize_title', $segments ) ) );
+		$root     = $wp_rewrite instanceof WP_Rewrite ? sanitize_title( trim( $wp_rewrite->root, '/' ) ) : '';
+
+		if ( '' !== $root && isset( $segments[0] ) && $segments[0] === $root ) {
+			array_shift( $segments );
 		}
 
 		return implode( '/', $segments );
@@ -2606,10 +3332,13 @@ class Multilify {
 		// Only a single entry has counterparts. Off one, get_the_ID() is
 		// whichever post the loop holds, so the template tag on a blog index
 		// or an archive linked every language to that post.
-		$current_post_id = is_singular() ? get_queried_object_id() : null;
+		// The first page of a static posts page is a page of its own in every
+		// language, and its switcher sent every language to its home.
+		$on_posts_page   = is_home() && ! is_front_page() && ! is_paged() && get_queried_object_id();
+		$current_post_id = is_singular() || $on_posts_page ? get_queried_object_id() : null;
 		// On an archive, a search or a 404 the active link goes to the language
 		// home, which is not this page, so it is marked current in the set only.
-		$links_this_page = is_singular() || ( is_front_page() && ! is_paged() );
+		$links_this_page = is_singular() || $on_posts_page || ( is_front_page() && ! is_paged() );
 
 		// The script that remembers the choice is needed only where there is
 		// a switcher to choose from. In the body, WordPress prints it in the footer.
@@ -2635,6 +3364,10 @@ class Multilify {
 					$lang_name = $lang_code;
 				}
 
+				// A language saved without a flag shows its name, or a flags-only
+				// switcher printed a link with nothing visible in it.
+				$show_label = $show_name || '' === $lang_flag;
+
 				// Build URL for this language; the default language has no prefix.
 				$url = $this->get_language_url( $lang_code, $current_post_id );
 				?>
@@ -2648,7 +3381,7 @@ class Multilify {
 						<?php if ( $show_flag && '' !== $lang_flag ) : ?>
 							<span class="flag" aria-hidden="true"><?php echo esc_html( $lang_flag ); ?></span>
 						<?php endif; ?>
-						<?php if ( $show_name ) : ?>
+						<?php if ( $show_label ) : ?>
 							<span class="name"><?php echo esc_html( $lang_name ); ?></span>
 						<?php else : ?>
 							<span class="screen-reader-text"><?php echo esc_html( $lang_name ); ?></span>
@@ -2678,7 +3411,7 @@ class Multilify {
 		 *
 		 * @param bool $enabled Whether detection is active. Default true.
 		 */
-		if ( ! apply_filters( 'multilify_enable_browser_detection', true ) ) {
+		if ( ! apply_filters( 'multilify_enable_browser_detection', true ) || ! $this->is_redirectable_request() ) {
 			return;
 		}
 
@@ -2692,6 +3425,12 @@ class Multilify {
 		$codes    = wp_list_pluck( $this->get_languages(), 'code' );
 
 		if ( ! empty( $segments[0] ) && in_array( $segments[0], $codes, true ) ) {
+			return;
+		}
+
+		// With a single language there is nowhere to send anyone, so the
+		// answer is the same for every visitor and may be cached as one.
+		if ( count( $codes ) < 2 ) {
 			return;
 		}
 
@@ -2716,8 +3455,10 @@ class Multilify {
 			return;
 		}
 
+		// The query string travels along, as in WordPress' own canonical
+		// redirect: /?utm_source=x arrived at /de/ without its campaign.
 		nocache_headers();
-		wp_safe_redirect( $this->get_language_url( $target ), 302 );
+		wp_safe_redirect( $this->with_query_string( $this->get_language_url( $target ) ), 302 );
 		exit;
 	}
 
@@ -2751,7 +3492,9 @@ class Multilify {
 	 * duplicate address the prefix-free default exists to avoid.
 	 */
 	public function redirect_default_language_prefix() {
-		if ( is_admin() || is_trackback() ) {
+		global $wp_rewrite;
+
+		if ( is_admin() || is_trackback() || ! $this->is_redirectable_request() ) {
 			return;
 		}
 
@@ -2764,18 +3507,13 @@ class Multilify {
 		$segments = $this->get_request_path_segments();
 		array_shift( $segments );
 
+		// Under PATHINFO permalinks the bare address is reached through index.php/.
+		$root   = $wp_rewrite instanceof WP_Rewrite ? $wp_rewrite->root : '';
 		$path   = implode( '/', array_filter( $segments ) );
-		$target = home_url( '' !== $path ? user_trailingslashit( '/' . $path ) : '/' );
+		$target = home_url( '' !== $path ? user_trailingslashit( '/' . $root . $path ) : '/' );
 
 		// The query string travels along: /en/?s=harbour lost its search.
-		// Sanitized with its leading ?, or esc_url_raw() reads it as a host.
-		$query = isset( $_SERVER['QUERY_STRING'] ) ? esc_url_raw( '?' . wp_unslash( $_SERVER['QUERY_STRING'] ) ) : '';
-
-		if ( '' !== $query && '?' !== $query ) {
-			$target .= $query;
-		}
-
-		wp_safe_redirect( $target, 301 );
+		wp_safe_redirect( $this->with_query_string( $target ), 301 );
 		exit;
 	}
 
@@ -2795,15 +3533,18 @@ class Multilify {
 	 * A prefixed language gets the same treatment. Its entry was reachable
 	 * under the post's own name as well as under its translated slug, so
 	 * /tr/the-harbour/ and /tr/liman/ both answered, and so did a nested path
-	 * written with an untranslated parent.
+	 * written with an untranslated parent. The posts page is a page with an
+	 * address of its own too, so /tr/journal/ goes to /tr/gunluk/ and keeps
+	 * its page number.
 	 */
 	public function redirect_to_translated_permalink() {
 		// A trackback is a POST and must not be bounced. Everything else that
 		// hangs off an entry, a feed, an embed, a page number, travels with it.
-		if ( is_admin() || is_preview() || is_trackback() || ! is_singular() ) {
+		if ( is_admin() || is_preview() || is_trackback() || ! $this->is_redirectable_request() || ! ( is_singular() || is_home() ) ) {
 			return;
 		}
 
+		// On the blog home without a posts page this is no entry at all.
 		$post = get_queried_object();
 
 		if ( ! $post instanceof WP_Post || 'publish' !== $post->post_status ) {
@@ -2821,32 +3562,27 @@ class Multilify {
 			return;
 		}
 
-		$lang       = $this->get_current_language();
-		$is_default = ( $lang === $this->get_default_language() );
-		$custom     = (string) get_post_meta( $post->ID, '_multilang_slug_' . $lang, true );
+		$lang      = $this->get_current_language();
+		$canonical = $this->get_language_url( $lang, $post->ID );
 
-		// The default language keeps WordPress' own address unless it was
-		// given a slug of its own, and then there is nothing to redirect.
-		if ( $is_default && '' === $custom ) {
+		// An entry the default language left alone keeps WordPress' own
+		// address, and WordPress' own canonical redirect.
+		if ( $lang === $this->get_default_language() && $canonical === $this->core_permalink( $post ) ) {
 			return;
 		}
 
-		$canonical = $this->build_translated_path_for( $post, $custom, $lang );
+		// Compared as paths below the home, segment by segment, the way the
+		// request is read.
+		$home_path      = trim( (string) wp_parse_url( home_url(), PHP_URL_PATH ), '/' );
+		$canonical_path = trim( (string) wp_parse_url( $canonical, PHP_URL_PATH ), '/' );
 
-		if ( '' === $canonical ) {
-			return;
+		if ( '' !== $home_path && 0 === strpos( $canonical_path . '/', $home_path . '/' ) ) {
+			$canonical_path = (string) substr( $canonical_path, strlen( $home_path ) + 1 );
 		}
 
-		$segments = array_values( array_filter( array_map( 'sanitize_title', $this->get_request_path_segments() ) ) );
-
-		// The prefix is not part of the entry's path; it goes back on below.
-		if ( ! $is_default && isset( $segments[0] ) && $segments[0] === $lang ) {
-			array_shift( $segments );
-		}
-
-		$prefix     = $is_default ? '' : '/' . $lang;
-		$requested  = implode( '/', $segments );
-		$candidates = array( $this->split_request_tail( $requested ) );
+		$canonical_path = $this->path_below_root( explode( '/', $canonical_path ) );
+		$requested      = $this->path_below_root( $this->get_request_path_segments() );
+		$candidates     = array( $this->split_request_tail( $requested ) );
 
 		// /entry/2/ is how WordPress addresses a paged entry. Here, unlike on
 		// the request filter, the entry is already known, so a trailing number
@@ -2855,23 +3591,31 @@ class Multilify {
 			$candidates[] = array( $matches[1], $matches[2] );
 		}
 
+		$names = array_filter(
+			array(
+				$post->post_name,
+				$this->entry_slug( $post, $lang ),
+				$this->entry_slug( $post, $this->get_default_language() ),
+			)
+		);
+
 		foreach ( $candidates as $candidate ) {
 			$parts = explode( '/', $candidate[0] );
 
 			// The split is the right one only when what is left names the entry.
 			// An empty segment never names the entry, even when the entry has
 			// no translated slug to compare it with.
-			if ( '' === end( $parts ) || ( end( $parts ) !== $post->post_name && end( $parts ) !== $custom ) ) {
+			if ( '' === end( $parts ) || ! in_array( end( $parts ), $names, true ) ) {
 				continue;
 			}
 
-			if ( $canonical === $candidate[0] ) {
+			if ( $canonical_path === $candidate[0] ) {
 				return;
 			}
 
-			$path = $canonical . ( '' !== $candidate[1] ? '/' . $candidate[1] : '' );
+			$target = '' !== $candidate[1] ? user_trailingslashit( trailingslashit( $canonical ) . $candidate[1] ) : $canonical;
 
-			wp_safe_redirect( home_url( $prefix . '/' . $path . '/' ), 301 );
+			wp_safe_redirect( $target, 301 );
 			exit;
 		}
 	}
@@ -2982,21 +3726,36 @@ class Multilify {
 		 * @param string $lang        Active Multilify language code.
 		 * @param string $site_locale Locale the site runs in.
 		 */
-		$locale = (string) apply_filters( 'multilify_locale', $this->installed_locale_for( $lang, $site_locale ), $lang, $site_locale );
+		$own_locale = $this->installed_locale_for( $lang );
+		$locale     = (string) apply_filters( 'multilify_locale', '' !== $own_locale ? $own_locale : $site_locale, $lang, $site_locale );
+
+		// Whether WordPress runs in a pack chosen for this language, whose own
+		// direction then holds for languages the code list does not know.
+		$own_pack = '' !== $locale && $locale === $own_locale;
 
 		if ( '' !== $locale && $locale !== $site_locale ) {
-			switch_to_locale( $locale );
+			$own_pack = switch_to_locale( $locale );
+		}
+
+		// Without the language's own pack WordPress runs in another locale and
+		// takes that locale's direction, so an Arabic page loaded no right-to-left
+		// stylesheet and carried no rtl body class. The style queue read the
+		// direction at init, before the language was known.
+		global $wp_locale;
+
+		if ( $wp_locale instanceof WP_Locale ) {
+			$wp_locale->text_direction  = $this->is_rtl_language( $lang ) || ( $own_pack && is_rtl() ) ? 'rtl' : 'ltr';
+			wp_styles()->text_direction = $wp_locale->text_direction;
 		}
 	}
 
 	/**
 	 * Find the installed WordPress language a code stands for.
 	 *
-	 * @param string $lang        Multilify language code.
-	 * @param string $site_locale Locale to fall back to.
-	 * @return string Locale such as de_DE.
+	 * @param string $lang Multilify language code.
+	 * @return string Locale such as de_DE, or '' when none is installed.
 	 */
-	private function installed_locale_for( $lang, $site_locale ) {
+	private function installed_locale_for( $lang ) {
 		// strtr, not strtoupper: the C library maps i to İ under a Turkish locale.
 		$preferred = $lang . '_' . strtr( $lang, 'abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' );
 		$installed = get_available_languages();
@@ -3012,7 +3771,29 @@ class Multilify {
 		}
 
 		// English needs no language pack: it is the locale WordPress is written in.
-		return 'en' === $lang ? 'en_US' : $site_locale;
+		return 'en' === $lang ? 'en_US' : '';
+	}
+
+	/**
+	 * Whether a language is written from right to left.
+	 *
+	 * The direction belongs to the language, not to the locale WordPress runs
+	 * in: Arabic added without its language pack falls back to the site locale,
+	 * and is_rtl() then answers for that locale instead.
+	 *
+	 * @param string $lang_code Multilify language code.
+	 * @return bool
+	 */
+	public function is_rtl_language( $lang_code ) {
+		$rtl_codes = array( 'ar', 'arc', 'ary', 'azb', 'ckb', 'dv', 'fa', 'haz', 'he', 'nqo', 'ps', 'rhg', 'sd', 'skr', 'ug', 'ur', 'yi' );
+
+		/**
+		 * Filter whether a language is written from right to left.
+		 *
+		 * @param bool   $is_rtl    Whether the code is one of the known right-to-left languages.
+		 * @param string $lang_code Multilify language code.
+		 */
+		return (bool) apply_filters( 'multilify_is_rtl', in_array( $lang_code, $rtl_codes, true ), $lang_code );
 	}
 
 	/**
@@ -3027,9 +3808,10 @@ class Multilify {
 	 */
 	public function get_language_url( $lang_code, $post_id = null ) {
 		$is_default = ( $lang_code === $this->get_default_language() );
+		$home       = $is_default ? home_url( '/' ) : $this->prefixed_url( $lang_code );
 
 		if ( ! $post_id ) {
-			return $is_default ? home_url( '/' ) : home_url( '/' . $lang_code . '/' );
+			return $home;
 		}
 
 		$post = get_post( $post_id );
@@ -3037,43 +3819,18 @@ class Multilify {
 		// The front page is the language home, so the switcher and hreflang
 		// point there rather than at the page's slug.
 		if ( ! $post instanceof WP_Post || $post->ID === $this->front_page_id() ) {
-			return $is_default ? home_url( '/' ) : home_url( '/' . $lang_code . '/' );
+			return $home;
 		}
 
 		// An attachment or a product has no address under a prefix, so the
 		// switcher on one of those used to send every other language to a 404.
 		if ( ! in_array( $post->post_type, $this->get_translatable_post_types(), true ) ) {
-			return $is_default ? get_permalink( $post ) : home_url( '/' . $lang_code . '/' );
+			return $is_default ? get_permalink( $post ) : $home;
 		}
 
-		$custom_slug = get_post_meta( $post->ID, '_multilang_slug_' . $lang_code, true );
-
-		// An untranslated post in the default language keeps its canonical
-		// WordPress URL. filter_permalink() would rewrite that into the language
-		// being viewed, so it is suspended for the length of this call.
-		if ( $is_default && empty( $custom_slug ) ) {
-			remove_filter( 'post_link', array( $this, 'filter_permalink' ), 10 );
-			remove_filter( 'page_link', array( $this, 'filter_permalink' ), 10 );
-			remove_filter( 'post_type_link', array( $this, 'filter_permalink' ), 10 );
-
-			$permalink = get_permalink( $post );
-
-			add_filter( 'post_link', array( $this, 'filter_permalink' ), 10, 2 );
-			add_filter( 'page_link', array( $this, 'filter_permalink' ), 10, 2 );
-			add_filter( 'post_type_link', array( $this, 'filter_permalink' ), 10, 2 );
-
-			return $permalink;
-		}
-
-		$path = $this->build_translated_path_for( $post, $custom_slug, $lang_code );
-
-		if ( '' === $path ) {
-			return $is_default ? home_url( '/' ) : home_url( '/' . $lang_code . '/' );
-		}
-
-		return $is_default
-			? home_url( '/' . $path . '/' )
-			: home_url( '/' . $lang_code . '/' . $path . '/' );
+		// The default language builds on WordPress' own permalink, which
+		// filter_permalink() would rewrite into the language being viewed.
+		return $this->translated_permalink( $post, $lang_code, $is_default ? $this->core_permalink( $post ) : '' );
 	}
 
 	/**
@@ -3095,11 +3852,23 @@ class Multilify {
 
 		$post_id = is_singular() ? get_queried_object_id() : null;
 
+		// The first page of a static posts page is a page with translations of
+		// its own, and the switcher already links them; the alternates follow.
+		if ( ! $post_id && is_home() && ! is_front_page() && ! is_paged() ) {
+			$post_id = (int) get_option( 'page_for_posts' ) ? (int) get_option( 'page_for_posts' ) : null;
+		}
+
 		// Only an entry and the language homes have a counterpart in every
 		// language. An archive or a second page of posts has none the plugin
 		// can address, and declaring the homes as its alternates told search
 		// engines that a category page was the home page in other languages.
 		if ( ! $post_id && ( ! is_front_page() || is_paged() ) ) {
+			return;
+		}
+
+		// A preview of a draft, scheduled or private entry declared addresses
+		// that answer 404 to everyone but its editors.
+		if ( $post_id && 'publish' !== get_post_status( $post_id ) ) {
 			return;
 		}
 
@@ -3137,13 +3906,7 @@ class Multilify {
 	 * @return bool
 	 */
 	private function has_translated_text( $post_id, $code ) {
-		foreach ( array( 'title', 'content' ) as $field ) {
-			if ( '' !== trim( (string) get_post_meta( $post_id, '_multilang_' . $field . '_' . $code, true ) ) ) {
-				return true;
-			}
-		}
-
-		return false;
+		return '' !== $this->get_translation( $post_id, 'title', $code ) || '' !== $this->get_translation( $post_id, 'content', $code );
 	}
 
 	/**
@@ -3169,7 +3932,16 @@ class Multilify {
 			return $canonical_url;
 		}
 
-		return $this->get_language_url( $default, $post->ID );
+		$default_url = $this->get_language_url( $default, $post->ID );
+		$address     = get_permalink( $post );
+
+		// WordPress appended the part or comment page being viewed to the
+		// entry's address. Dropping it pointed /de/entry/2/ at the first part.
+		if ( is_string( $address ) && 0 === strpos( $canonical_url, $address ) ) {
+			return $default_url . substr( $canonical_url, strlen( $address ) );
+		}
+
+		return $default_url;
 	}
 
 	/**
@@ -3179,17 +3951,24 @@ class Multilify {
 	 * WordPress' own addresses, so a translated entry advertised an oEmbed link
 	 * that answered "invalid URL".
 	 *
+	 * WordPress also runs this filter for every address a page embeds, so the
+	 * language is only taken from the address inside the oEmbed endpoint. A
+	 * page embedding a video rendered everything after it in the default
+	 * language.
+	 *
 	 * @param int    $post_id Post ID core found, 0 when none.
 	 * @param string $url     URL being embedded.
 	 * @return int Post ID.
 	 */
 	public function resolve_oembed_post_id( $post_id, $url ) {
-		if ( $post_id ) {
-			return $post_id;
-		}
-
+		$host      = str_replace( 'www.', '', (string) wp_parse_url( $url, PHP_URL_HOST ) );
 		$path      = trim( (string) wp_parse_url( $url, PHP_URL_PATH ), '/' );
 		$home_path = trim( (string) wp_parse_url( home_url(), PHP_URL_PATH ), '/' );
+
+		// Like url_to_postid(): an address on another site is never an entry here.
+		if ( '' !== $host && str_replace( 'www.', '', (string) wp_parse_url( home_url(), PHP_URL_HOST ) ) !== $host ) {
+			return $post_id;
+		}
 
 		if ( '' !== $home_path && 0 === strpos( $path . '/', $home_path . '/' ) ) {
 			$path = trim( substr( $path, strlen( $home_path ) ), '/' );
@@ -3199,17 +3978,31 @@ class Multilify {
 		$codes    = wp_list_pluck( $this->get_languages(), 'code' );
 		$lang     = ( $segments && in_array( $segments[0], $codes, true ) ) ? array_shift( $segments ) : $this->get_default_language();
 
-		if ( ! $segments ) {
+		// The endpoint's own address carries no prefix, so the language has to
+		// come from the address being embedded, or the response named the
+		// entry in the default language and framed the default address. Set
+		// before core's own match is accepted: WordPress finds an entry with
+		// no slug in that language by itself. Only on the oEmbed route: a posts
+		// collection whose content embedded a /tr/ address printed every later
+		// item in Turkish.
+		$route = isset( $GLOBALS['wp'] ) && $GLOBALS['wp'] instanceof WP && isset( $GLOBALS['wp']->query_vars['rest_route'] ) ? untrailingslashit( (string) $GLOBALS['wp']->query_vars['rest_route'] ) : '';
+
+		if ( defined( 'REST_REQUEST' ) && REST_REQUEST && '/oembed/1.0/embed' === $route ) {
+			$this->current_language = $lang;
+		}
+
+		if ( $post_id ) {
 			return $post_id;
+		}
+
+		// A language home is the static front page, which /{lang}/ advertised
+		// in its discovery link while the endpoint answered 404 for it.
+		if ( ! $segments ) {
+			return $this->front_page_id();
 		}
 
 		list( $head ) = $this->split_request_tail( implode( '/', $segments ) );
 		$resolved     = $this->resolve_translated_path( $lang, $head );
-
-		// The endpoint's own address carries no prefix, so the language has to
-		// come from the address being embedded, or the response named the
-		// entry in the default language and framed the default address.
-		$this->current_language = $lang;
 
 		if ( $resolved['entry'] ) {
 			return (int) $resolved['entry']->ID;
@@ -3262,7 +4055,10 @@ class Multilify {
 			$attributes[] = 'xml:lang="' . esc_attr( $lang ) . '"';
 		}
 
-		if ( is_rtl() ) {
+		// From the language as well: Arabic added without its language pack runs
+		// in the site locale and was laid out left to right. is_rtl() carries
+		// the direction switch_to_language_locale() settled, own pack included.
+		if ( $this->is_rtl_language( $lang ) || is_rtl() ) {
 			array_unshift( $attributes, 'dir="rtl"' );
 		}
 
@@ -3292,10 +4088,12 @@ class Multilify {
 	/**
 	 * Translate the title wp_title() and single_post_title() print.
 	 *
-	 * Classic themes build the <title> from single_post_title. The wp_title
-	 * filter this replaced looked for the title through get_the_title(), which
-	 * the the_title filter had already translated, so it never found anything
-	 * to replace and those themes kept the source title.
+	 * Both wp_title() and wp_get_document_title() build an entry's part of the
+	 * <title> from single_post_title, and leave the site name on the front
+	 * page, so this is the only place the document title is translated. A
+	 * second substitution in document_title_parts read the stored text past
+	 * multilify_translated_title and put the page title in place of the site
+	 * name on a translated static front page.
 	 *
 	 * @param string       $title Title of the entry being viewed.
 	 * @param WP_Post|null $post  Entry being viewed.
@@ -3306,13 +4104,9 @@ class Multilify {
 			return $title;
 		}
 
-		$lang             = $this->get_current_language();
-		$translated_title = get_post_meta( $post->ID, '_multilang_title_' . $lang, true );
+		$translated_title = $this->translated_title( $post->ID, $title );
 
-		/** This filter is documented in includes/class-multilify.php */
-		$translated_title = apply_filters( 'multilify_translated_title', $translated_title, $title, $post->ID, $lang );
-
-		return ! empty( $translated_title ) ? $translated_title : $title;
+		return '' !== $translated_title ? $translated_title : $title;
 	}
 
 	/**
@@ -3348,7 +4142,7 @@ class Multilify {
 	 * Core searches post_title and post_content, so /tr/?s=liman found nothing
 	 * while an entry's Turkish title read "Ekimde liman". Entries whose title
 	 * or content in this language holds every search term are added to the
-	 * matches. Excluded terms (-word) are left to core.
+	 * matches, unless that text also holds an excluded term (-word).
 	 *
 	 * @param string   $search Search SQL WordPress built.
 	 * @param WP_Query $query  Query being run.
@@ -3382,93 +4176,465 @@ class Multilify {
 			return $search;
 		}
 
-		$lang = $this->get_current_language();
-		$ids  = null;
-
-		foreach ( $wanted as $term ) {
-			$matched = $this->entries_with_text( $lang, $term );
-			$ids     = null === $ids ? $matched : array_intersect( $ids, $matched );
-
-			if ( ! $ids ) {
-				return $search;
-			}
-		}
-
-		// Core's -word only reads the post's own text, so a translation that
-		// carries the excluded word has to be taken out here.
-		foreach ( $excluded as $term ) {
-			$ids = array_diff( $ids, $this->entries_with_text( $lang, $term ) );
-
-			if ( ! $ids ) {
-				return $search;
-			}
-		}
-
-		// Core wraps its clause as " AND ( ... ) ", so the IDs go in first and
-		// an OR inside the parentheses keeps every other condition intact.
+		// Core wraps its clause as " AND ( ... ) ", so the translated match goes
+		// in first and an OR inside the parentheses keeps every other condition
+		// intact.
 		$opening = strpos( $search, ' AND (' );
 
 		if ( false === $opening ) {
 			return $search;
 		}
 
-		$ids = implode( ',', array_slice( array_map( 'absint', $ids ), 0, 1000 ) );
+		$lang    = $this->get_current_language();
+		$clauses = array();
 
-		return substr_replace( $search, " AND ({$wpdb->posts}.ID IN ({$ids}) OR ", $opening, strlen( ' AND (' ) );
+		// Every word has to be in the translation. The match stays in SQL: a
+		// list of IDs had to be capped, and the cap dropped the newest matches.
+		foreach ( $wanted as $term ) {
+			$clauses[] = "{$wpdb->posts}.ID IN (" . $this->entries_with_text( $lang, $term ) . ')';
+		}
+
+		// Core's -word only reads the post's own text, so a translation that
+		// carries the excluded word has to be taken out here.
+		foreach ( $excluded as $term ) {
+			$clauses[] = "{$wpdb->posts}.ID NOT IN (" . $this->entries_with_text( $lang, $term ) . ')';
+		}
+
+		return substr_replace( $search, ' AND ((' . implode( ' AND ', $clauses ) . ') OR ', $opening, strlen( ' AND (' ) );
 	}
 
 	/**
-	 * Entries whose title or content in a language holds a word.
+	 * SQL selecting the entries whose title or content in a language holds a word.
+	 *
+	 * It is returned as a prepared subquery for the search clause rather than
+	 * run here, so a search matching thousands of entries never builds a list
+	 * of their IDs.
 	 *
 	 * @param string $lang Language to search.
 	 * @param string $term Word to look for.
-	 * @return array List of post IDs.
+	 * @return string Prepared SELECT of post IDs.
 	 */
 	private function entries_with_text( $lang, $term ) {
 		global $wpdb;
 
-		// A search answers once per request, so there is nothing to cache.
-		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery
-		// phpcs:disable WordPress.DB.DirectDatabaseQuery.NoCaching
-		$ids = $wpdb->get_col(
-			$wpdb->prepare(
-				"SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE meta_key IN ( %s, %s ) AND meta_value LIKE %s",
-				'_multilang_title_' . $lang,
-				'_multilang_content_' . $lang,
-				'%' . $wpdb->esc_like( $term ) . '%'
-			)
+		return $wpdb->prepare(
+			"SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key IN ( %s, %s ) AND meta_value LIKE %s",
+			'_multilang_title_' . $lang,
+			'_multilang_content_' . $lang,
+			'%' . $wpdb->esc_like( $term ) . '%'
 		);
-		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery
-		// phpcs:enable WordPress.DB.DirectDatabaseQuery.NoCaching
-
-		return array_map( 'intval', $ids );
 	}
 
 	/**
-	 * Filter document_title_parts for modern WordPress
+	 * Load post meta with the entries of a core posts sitemap.
 	 *
-	 * @param array $title_parts Parts making up the document title.
-	 * @return array Title parts with the translated title substituted in.
+	 * Core builds that list without post meta, and every address in it reads
+	 * the entry's translated slug, so a sitemap of 2000 entries ran 2000 meta
+	 * queries.
+	 *
+	 * @param array  $args      WP_Query arguments of the sitemap.
+	 * @param string $post_type Post type the sitemap lists.
+	 * @return array Arguments that load the meta of a translated type.
 	 */
-	public function filter_document_title_parts( $title_parts ) {
-		// Only a single entry has a title worth substituting; on archives
-		// get_the_ID() would hand back an arbitrary loop post.
-		if ( is_admin() || ! is_singular() ) {
-			return $title_parts;
+	public function filter_sitemap_posts_query_args( $args, $post_type ) {
+		if ( in_array( $post_type, $this->get_translatable_post_types(), true ) ) {
+			$args['update_post_meta_cache'] = true;
 		}
 
-		$post_id = get_the_ID();
-		if ( ! $post_id ) {
-			return $title_parts;
+		return $args;
+	}
+
+	/**
+	 * Load the meta of listed pages at once.
+	 *
+	 * WordPress loads the pages of get_pages() without their meta, so every
+	 * link in a page list or the Page List block ran a query for its
+	 * translated slug.
+	 *
+	 * @param array $pages Pages get_pages() found.
+	 * @return array The same pages.
+	 */
+	public function filter_pages( $pages ) {
+		if ( ! is_admin() && is_array( $pages ) && $pages ) {
+			update_postmeta_cache( wp_list_pluck( $pages, 'ID' ) );
 		}
 
-		$lang             = $this->get_current_language();
-		$translated_title = get_post_meta( $post_id, '_multilang_title_' . $lang, true );
+		return $pages;
+	}
 
-		if ( ! empty( $translated_title ) && isset( $title_parts['title'] ) ) {
-			$title_parts['title'] = $translated_title;
+	/**
+	 * Title the pages of the Page List block in the language being viewed.
+	 *
+	 * The block prints post_title itself, without the_title, so it listed
+	 * the default titles under a prefix. This runs only while the block
+	 * renders, so other readers of get_pages() keep the stored titles and
+	 * cannot save a translation over them. The pages are copied before
+	 * their titles change, so the cached posts keep their own.
+	 *
+	 * @param array $pages Pages get_pages() found.
+	 * @return array The same pages, titled in the language being viewed.
+	 */
+	public function translate_page_titles( $pages ) {
+		if ( is_admin() || ! is_array( $pages ) || ! $pages ) {
+			return $pages;
 		}
 
-		return $title_parts;
+		$lang = $this->get_current_language();
+
+		if ( '' === $lang || $lang === $this->get_default_language() ) {
+			return $pages;
+		}
+
+		foreach ( $pages as $index => $page ) {
+			$title = $this->get_translation( $page->ID, 'title', $lang );
+
+			if ( '' !== $title ) {
+				$pages[ $index ]             = clone $page;
+				$pages[ $index ]->post_title = $title;
+			}
+		}
+
+		return $pages;
+	}
+
+	/**
+	 * Wrap the Page List block's renderer so its pages carry translated titles.
+	 *
+	 * The block reads get_pages() inside its own renderer, and as part of a
+	 * Navigation block it renders without the pre_render_block filter, so the
+	 * renderer itself is the one place that marks the block's own call.
+	 *
+	 * @param array  $args       Arguments the block type registers with.
+	 * @param string $block_type Name of the block type.
+	 * @return array The arguments, with the Page List renderer wrapped.
+	 */
+	public function filter_page_list_block_args( $args, $block_type ) {
+		if ( 'core/page-list' !== $block_type || empty( $args['render_callback'] ) || ! is_callable( $args['render_callback'] ) ) {
+			return $args;
+		}
+
+		$render                  = $args['render_callback'];
+		$args['render_callback'] = function ( $attributes, $content, $block ) use ( $render ) {
+			add_filter( 'get_pages', array( $this, 'translate_page_titles' ), 11 );
+
+			try {
+				return call_user_func( $render, $attributes, $content, $block );
+			} finally {
+				remove_filter( 'get_pages', array( $this, 'translate_page_titles' ), 11 );
+			}
+		};
+
+		return $args;
+	}
+
+	/**
+	 * Point a Navigation Link or Submenu that names an entry at its translation.
+	 *
+	 * Both blocks print the label and the address stored when the item was
+	 * added, which are the default language's, so a Turkish page linked its
+	 * menu to the English pages. A label someone typed differs from the
+	 * entry's own title and is kept.
+	 *
+	 * @param string $block_content Markup the block rendered.
+	 * @param array  $block         Parsed block, with its attributes.
+	 * @return string Markup linking to the entry in the language being viewed.
+	 */
+	public function filter_navigation_link_block( $block_content, $block ) {
+		$lang  = $this->get_current_language();
+		$attrs = isset( $block['attrs'] ) ? (array) $block['attrs'] : array();
+
+		if ( is_admin() || ! is_string( $block_content ) || '' === $lang || $lang === $this->get_default_language() || empty( $attrs['id'] ) ) {
+			return $block_content;
+		}
+
+		if ( isset( $attrs['kind'] ) && 'post-type' !== $attrs['kind'] ) {
+			return $block_content;
+		}
+
+		$post = get_post( (int) $attrs['id'] );
+
+		if ( ! $post instanceof WP_Post || ! in_array( $post->post_type, $this->get_translatable_post_types(), true ) ) {
+			return $block_content;
+		}
+
+		// A link saved without a kind names its target by type alone, and the
+		// id of a category link is a term ID, so a Turkish page sent its
+		// Uncategorized link to the post that shared that number.
+		if ( ! isset( $attrs['kind'] ) && ( ! isset( $attrs['type'] ) || $post->post_type !== $attrs['type'] ) ) {
+			return $block_content;
+		}
+
+		// The item's own link and label come before its submenu, which holds
+		// the links of other items.
+		$cut  = strpos( $block_content, '<ul' );
+		$head = false === $cut ? $block_content : substr( $block_content, 0, $cut );
+		$rest = false === $cut ? '' : substr( $block_content, $cut );
+		$href = 'href="' . esc_url( $this->carry_link_target( $this->get_language_url( $lang, $post->ID ), isset( $attrs['url'] ) ? $attrs['url'] : '' ) ) . '"';
+		$head = preg_replace_callback(
+			'/href="[^"]*"/',
+			function () use ( $href ) {
+				return $href;
+			},
+			$head,
+			1
+		);
+
+		$title = $this->get_translation( $post->ID, 'title', $lang );
+
+		// The block stores its label as HTML and the entry its title raw, so
+		// a page called Terms & Conditions kept its English label until both
+		// were compared decoded.
+		if ( '' === $title || ! isset( $attrs['label'] ) || wp_specialchars_decode( $attrs['label'], ENT_QUOTES ) !== wp_specialchars_decode( $post->post_title, ENT_QUOTES ) ) {
+			return $head . $rest;
+		}
+
+		$label = wp_kses_post( $attrs['label'] );
+		$at    = strpos( $head, '>' . $label . '<' );
+
+		if ( false !== $at ) {
+			$head = substr_replace( $head, '>' . wp_kses_post( $title ) . '<', $at, strlen( $label ) + 2 );
+		}
+
+		// A submenu toggle names itself after the label, and a screen reader
+		// read the English title next to the Turkish one.
+		$head = preg_replace_callback(
+			'/aria-label="[^"]*"/',
+			function ( $attribute ) use ( $label, $title ) {
+				return str_replace( esc_attr( wp_strip_all_tags( $label ) ), esc_attr( wp_strip_all_tags( wp_kses_post( $title ) ) ), $attribute[0] );
+			},
+			$head
+		);
+
+		return $head . $rest;
+	}
+
+	/**
+	 * Keep the query string and fragment of a navigation item's stored address.
+	 *
+	 * The translated address replaces the stored one, which dropped a link
+	 * to /contact/#form down to the top of the Turkish page. WordPress query
+	 * variables (?page_id=114 saved under plain permalinks) name the entry
+	 * the translated address already names, so they are not carried.
+	 *
+	 * @param string $url    Address of the entry in the language being viewed.
+	 * @param string $stored Address the block stored.
+	 * @return string The address with the stored query and fragment.
+	 */
+	private function carry_link_target( $url, $stored ) {
+		global $wp;
+
+		$query    = (string) wp_parse_url( $stored, PHP_URL_QUERY );
+		$fragment = (string) wp_parse_url( $stored, PHP_URL_FRAGMENT );
+
+		if ( '' !== $query ) {
+			wp_parse_str( $query, $args );
+			$routing = isset( $wp->public_query_vars ) ? array_flip( $wp->public_query_vars ) : array();
+			$url     = add_query_arg( urlencode_deep( array_diff_key( $args, $routing ) ), $url );
+		}
+
+		return '' === $fragment ? $url : $url . '#' . $fragment;
+	}
+
+	/**
+	 * Send the Home Link, Site Title and Site Logo blocks to the language home.
+	 *
+	 * They link to the bare home, so a visitor reading Turkish who clicked the
+	 * site title landed on the default language.
+	 *
+	 * @param string $block_content Markup the block rendered.
+	 * @return string Markup linking to the home of the language being viewed.
+	 */
+	public function filter_home_link_block( $block_content ) {
+		$lang = $this->get_current_language();
+
+		if ( is_admin() || ! is_string( $block_content ) || '' === $lang || $lang === $this->get_default_language() ) {
+			return $block_content;
+		}
+
+		// The blocks print home_url() with or without the trailing slash.
+		return str_replace(
+			array( 'href="' . esc_url( home_url() ) . '"', 'href="' . esc_url( home_url( '/' ) ) . '"' ),
+			'href="' . esc_url( $this->get_language_url( $lang ) ) . '"',
+			$block_content
+		);
+	}
+
+	/**
+	 * An entry's title in the language being viewed, after the public filter.
+	 *
+	 * The heading, the <title> and every other title read it here, so a
+	 * multilify_translated_title callback reaches all of them.
+	 *
+	 * @param int    $post_id Entry.
+	 * @param string $title   Title WordPress would show.
+	 * @return string Translated title, or an empty string when there is none.
+	 */
+	private function translated_title( $post_id, $title ) {
+		$lang = $this->get_current_language();
+
+		/**
+		 * Filter the translated post title before it is displayed.
+		 *
+		 * A value that is empty or only whitespace shows the original title.
+		 *
+		 * @param string $translated_title Stored translation, empty when untranslated.
+		 * @param string $title            Original post title.
+		 * @param int    $post_id          Post being displayed.
+		 * @param string $lang             Active language code.
+		 */
+		$translated_title = apply_filters( 'multilify_translated_title', $this->get_translation( $post_id, 'title', $lang ), $title, $post_id, $lang );
+
+		return is_string( $translated_title ) && '' !== trim( $translated_title ) ? $translated_title : '';
+	}
+
+	/**
+	 * An entry's content in the language being viewed, after the public filter.
+	 *
+	 * @param WP_Post $post Entry.
+	 * @return string Translated content, or an empty string when there is none.
+	 */
+	private function translated_content( $post ) {
+		$lang = $this->get_current_language();
+
+		/**
+		 * Filter the translated post content before it is displayed.
+		 *
+		 * Applied to the whole translation, before it is split into pages. A
+		 * value that is empty or only whitespace shows the original content.
+		 *
+		 * @param string $translated_content Stored translation, empty when untranslated.
+		 * @param string $content            Original post content.
+		 * @param int    $post_id            Post being displayed.
+		 * @param string $lang               Active language code.
+		 */
+		$translated_content = apply_filters( 'multilify_translated_content', $this->get_translation( $post->ID, 'content', $lang ), $post->post_content, $post->ID, $lang );
+
+		return is_string( $translated_content ) && '' !== trim( $translated_content ) ? $translated_content : '';
+	}
+
+	/**
+	 * Hand WordPress the translation where it splits an entry into pages.
+	 *
+	 * Everything that reads an entry's text goes through these pages: the
+	 * <!--more--> teaser, the parts of a paged entry and their links, excerpts
+	 * and feeds. The translation used to replace the finished text instead, so
+	 * a listing printed the full translated text and every part of a paged
+	 * entry repeated all of it. A protected entry still shows its password
+	 * form, because get_the_content() checks the password before the pages.
+	 *
+	 * WordPress decides which /2/, /3/ addresses exist from the entry's own
+	 * content, so a translation never gets more parts than the original has.
+	 *
+	 * @param string[] $pages Parts of the entry's own content.
+	 * @param WP_Post  $post  Entry being set up.
+	 * @return string[] Parts of the translation, or the original parts.
+	 */
+	public function filter_content_pagination( $pages, $post ) {
+		if ( is_admin() || ! $post instanceof WP_Post ) {
+			return $pages;
+		}
+
+		$content = $this->translated_content( $post );
+
+		if ( '' === $content ) {
+			return $pages;
+		}
+
+		// Split the way WP_Query::generate_postdata() splits the original.
+		$content = str_replace(
+			array( "\n<!--nextpage-->\n", "\n<!--nextpage-->", "<!--nextpage-->\n", '<!-- wp:nextpage -->', '<!-- /wp:nextpage -->' ),
+			array( '<!--nextpage-->', '<!--nextpage-->', '<!--nextpage-->', '', '' ),
+			$content
+		);
+
+		if ( 0 === strpos( $content, '<!--nextpage-->' ) ) {
+			$content = substr( $content, strlen( '<!--nextpage-->' ) );
+		}
+
+		// A part past the original's last one linked to an address that
+		// redirected back to page 1, so the surplus stays on the last page.
+		$parts = explode( '<!--nextpage-->', $content, max( 1, count( $pages ) ) );
+		$last  = count( $parts ) - 1;
+
+		$parts[ $last ] = str_replace( '<!--nextpage-->', "\n\n", $parts[ $last ] );
+
+		return $parts;
+	}
+
+	/**
+	 * Point the feed links of a language page at that language's feeds.
+	 *
+	 * The feed discovery links in the head of /tr/ pages named /feed/, the
+	 * default language's feed, while /tr/feed/ carries the Turkish items.
+	 *
+	 * @param string $output Feed address WordPress built.
+	 * @return string Feed address under the language prefix.
+	 */
+	public function filter_feed_link( $output ) {
+		$lang = $this->get_current_language();
+		$home = home_url( '/' );
+
+		// Plain permalinks have no /{lang}/ addresses to point at.
+		if ( is_admin() || '' === $lang || $lang === $this->get_default_language() || '' === (string) get_option( 'permalink_structure' ) ) {
+			return $output;
+		}
+
+		if ( 0 !== strpos( $output, $home ) || 0 === strpos( $output, $home . $lang . '/' ) ) {
+			return $output;
+		}
+
+		return $home . $lang . '/' . substr( $output, strlen( $home ) );
+	}
+
+	/**
+	 * Carry the language of the page into its comment form.
+	 *
+	 * The comment is posted to wp-comments-post.php, an address with no
+	 * language, so the visitor was sent back to the entry's default-language
+	 * address after commenting.
+	 */
+	public function render_comment_language_field() {
+		$lang = $this->get_current_language();
+
+		if ( is_admin() || '' === $lang || $lang === $this->get_default_language() ) {
+			return;
+		}
+
+		printf( '<input type="hidden" name="multilify_lang" value="%s" />' . "\n", esc_attr( $lang ) );
+	}
+
+	/**
+	 * Send a visitor back to the language they commented in.
+	 *
+	 * Core redirects to get_comment_link(), the default-language address. Only
+	 * the address is swapped, so the comment page, the anchor and the
+	 * moderation arguments WordPress added stay as they are.
+	 *
+	 * @param string     $location Address WordPress redirects to.
+	 * @param WP_Comment $comment  Comment just posted.
+	 * @return string Address in the language of the form.
+	 */
+	public function filter_comment_post_redirect( $location, $comment ) {
+		$lang  = isset( $_POST['multilify_lang'] ) ? sanitize_key( wp_unslash( $_POST['multilify_lang'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- A visitor's comment form carries no nonce; the value is only compared with the configured codes.
+		$codes = wp_list_pluck( $this->get_languages(), 'code' );
+
+		if ( ! $comment instanceof WP_Comment || $lang === $this->get_default_language() || ! in_array( $lang, $codes, true ) ) {
+			return $location;
+		}
+
+		// The default-language address get_comment_link() started from. A
+		// redirect_to the form carried, or another target, is left alone.
+		$address = get_permalink( $comment->comment_post_ID );
+
+		if ( ! is_string( $address ) || 0 !== strpos( $location, $address ) ) {
+			return $location;
+		}
+
+		$previous               = $this->current_language;
+		$this->current_language = $lang;
+		$translated             = get_permalink( $comment->comment_post_ID );
+		$this->current_language = $previous;
+
+		return is_string( $translated ) ? $translated . substr( $location, strlen( $address ) ) : $location;
 	}
 }

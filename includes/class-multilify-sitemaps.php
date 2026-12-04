@@ -11,7 +11,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * One sitemap per language other than the default: its home, then every
- * published entry that has a title or content of its own in that language.
+ * published entry that has a title or content of its own in that language,
+ * each address once.
  *
  * Entries that only fall back to the default text are left out, the same
  * rule the hreflang tags follow, so a sitemap never offers a search engine
@@ -61,28 +62,37 @@ class Multilify_Sitemaps extends WP_Sitemaps_Provider {
 	 *
 	 * @param int    $page_num       Page of the sitemap, from 1.
 	 * @param string $object_subtype Language code.
-	 * @return array List of entries, each with a 'loc' key.
+	 * @return array List of entries, each with a 'loc' key and, for an entry, a 'lastmod' key.
 	 */
 	public function get_url_list( $page_num, $object_subtype = '' ) {
 		if ( ! isset( $this->get_object_subtypes()[ $object_subtype ] ) ) {
 			return array();
 		}
 
-		$page_num = max( 1, (int) $page_num );
 		$per_page = wp_sitemaps_get_max_urls( $this->object_type );
+		$items    = array_slice( $this->items( $object_subtype ), ( max( 1, (int) $page_num ) - 1 ) * $per_page, $per_page );
 		$urls     = array();
 
-		// The language home opens the first page, so that page holds one entry
-		// fewer and every later page starts one entry earlier.
-		if ( 1 === $page_num ) {
-			$urls[] = array( 'loc' => $this->plugin->get_language_url( $object_subtype ) );
-		}
+		// One query for the posts and one for their meta, instead of two for
+		// every address the page lists.
+		_prime_post_caches( array_filter( $items ), false, true );
 
-		$offset = 1 === $page_num ? 0 : ( $page_num - 1 ) * $per_page - 1;
-		$limit  = 1 === $page_num ? $per_page - 1 : $per_page;
+		foreach ( $items as $post_id ) {
+			if ( 0 === $post_id ) {
+				$urls[] = array( 'loc' => $this->plugin->get_language_url( $object_subtype ) );
+				continue;
+			}
 
-		foreach ( $this->entry_ids( $object_subtype, $offset, $limit ) as $post_id ) {
-			$urls[] = array( 'loc' => $this->plugin->get_language_url( $object_subtype, (int) $post_id ) );
+			$post = get_post( $post_id );
+
+			if ( ! $post instanceof WP_Post ) {
+				continue;
+			}
+
+			$urls[] = array(
+				'loc'     => $this->plugin->get_language_url( $object_subtype, $post->ID ),
+				'lastmod' => wp_date( DATE_W3C, strtotime( $post->post_modified_gmt ) ),
+			);
 		}
 
 		return $urls;
@@ -99,31 +109,54 @@ class Multilify_Sitemaps extends WP_Sitemaps_Provider {
 			return 0;
 		}
 
-		$total = count( $this->entry_ids( $object_subtype, 0, PHP_INT_MAX ) ) + 1;
+		return (int) ceil( count( $this->items( $object_subtype ) ) / wp_sitemaps_get_max_urls( $this->object_type ) );
+	}
 
-		return (int) ceil( $total / wp_sitemaps_get_max_urls( $this->object_type ) );
+	/**
+	 * Everything a language's sitemap lists, in order: 0 for the language
+	 * home, then entry IDs.
+	 *
+	 * With a static front page the home is that page's own entry, listed
+	 * only when the page has text in the language. A separate home on top of
+	 * it listed /tr/ twice, and for a language without that text it listed a
+	 * home whose canonical is the default one.
+	 *
+	 * @param string $lang Language code.
+	 * @return array List of 0 and post IDs.
+	 */
+	private function items( $lang ) {
+		$ids = $this->entry_ids( $lang );
+
+		if ( 'page' === get_option( 'show_on_front' ) && get_option( 'page_on_front' ) ) {
+			return $ids;
+		}
+
+		array_unshift( $ids, 0 );
+
+		return $ids;
 	}
 
 	/**
 	 * Published entries with text in a language, oldest first.
 	 *
-	 * @param string $lang   Language code.
-	 * @param int    $offset Rows to skip.
-	 * @param int    $limit  Rows to return.
+	 * @param string $lang Language code.
 	 * @return array List of post IDs.
 	 */
-	private function entry_ids( $lang, $offset, $limit ) {
+	private function entry_ids( $lang ) {
 		global $wpdb;
 
-		$cache_key = 'sitemap_ids_' . $lang;
-		$ids       = wp_cache_get( $cache_key, 'multilify' );
+		// The list depends on which types are translated, and that comes from
+		// a filter no write ever announces.
+		$post_types = $this->plugin->get_translatable_post_types();
+		$cache_key  = $this->plugin->cache_key( 'sitemap_ids_' . $lang . '_' . md5( implode( ',', $post_types ) ) );
+		$ids        = wp_cache_get( $cache_key, 'multilify' );
 
 		if ( ! is_array( $ids ) ) {
 			$ids = array();
 
 			// Only the types this plugin translates have an address under a
 			// prefix. One query per type keeps every value a prepared one.
-			foreach ( $this->plugin->get_translatable_post_types() as $post_type ) {
+			foreach ( $post_types as $post_type ) {
 				// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery
 				// phpcs:disable WordPress.DB.DirectDatabaseQuery.NoCaching
 				$found = $wpdb->get_col(
@@ -132,7 +165,7 @@ class Multilify_Sitemaps extends WP_Sitemaps_Provider {
 						FROM {$wpdb->posts} p
 						INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID
 						WHERE pm.meta_key IN ( %s, %s )
-						AND pm.meta_value <> ''
+						AND TRIM(pm.meta_value) <> ''
 						AND p.post_status = 'publish'
 						AND p.post_password = ''
 						AND p.post_type = %s",
@@ -152,6 +185,6 @@ class Multilify_Sitemaps extends WP_Sitemaps_Provider {
 			wp_cache_set( $cache_key, $ids, 'multilify', HOUR_IN_SECONDS );
 		}
 
-		return array_slice( $ids, $offset, $limit );
+		return $ids;
 	}
 }

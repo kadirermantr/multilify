@@ -498,12 +498,14 @@
 	font-size: 13px;
 }
 
+/* The text is the ink color: the theme color on the tint fell below 4.5:1 in
+   the light, blue, midnight and sunrise schemes. */
 .mfy-badge {
 	display: inline-block;
 	padding: 1px 8px;
 	border-radius: 999px;
 	background: var(--mfy-accent-soft);
-	color: var(--mfy-accent);
+	color: var(--mfy-ink);
 	font-size: 11px;
 	font-weight: 600;
 	line-height: 1.7;
@@ -748,6 +750,16 @@
 	outline: none;
 }
 
+/* The tinted background alone is 1.09:1 against the menu, too faint to find
+   the focused item by. The theme color ring is at least 3:1 against white and
+   the tint in every core admin color scheme; drawn inside, the menu and the
+   result list do not clip it. */
+.mfy-menu__item:focus-visible,
+.mfy-option:focus-visible {
+	outline: 2px solid var(--mfy-accent);
+	outline-offset: -2px;
+}
+
 .mfy-menu__item--danger {
 	color: #b32d2e;
 }
@@ -875,13 +887,13 @@
 	font-size: 12px;
 }
 
-/* Edit: the flag grid under the shared fields, centered in the dialog's width. */
-.mfy-edit .multilify-flagpicker__grid {
+/* Add and edit: the flag grid under the shared fields, centered in the dialog's width. */
+.mfy-add .multilify-flagpicker__grid {
 	grid-template-columns: repeat(8, minmax(0, 1fr));
 	margin-top: 4px;
 }
 
-.mfy-edit .multilify-flagpicker__option {
+.mfy-add .multilify-flagpicker__option {
 	width: 100%;
 }
 
@@ -944,7 +956,6 @@
 .mfy-option:focus-visible,
 .mfy-option.is-picked {
 	background: var(--mfy-accent-soft);
-	outline: none;
 }
 
 .mfy-option__name {
@@ -1054,7 +1065,10 @@
 	line-height: 1;
 }
 
-/* The state is read out in full; the dot says the same for the eye. */
+/* The state is read out in full; the dot says the same for the eye, by shape
+   as well as color: a ring while the language is not translated, filled once
+   it is. The pale gray dot was 1.74:1 on white and told the states apart by
+   color alone. */
 .mfy-tr__state {
 	position: absolute;
 	width: 1px;
@@ -1065,14 +1079,30 @@
 }
 
 .mfy-dot {
+	box-sizing: border-box;
 	width: 8px;
 	height: 8px;
+	border: 2px solid #8c8f94;
 	border-radius: 50%;
-	background: #c3c4c7;
+	background: transparent;
 }
 
 .mfy-dot.is-done {
+	border-color: var(--mfy-done);
 	background: var(--mfy-done);
+}
+
+/* Forced colors drop the fill, which would turn both states into the same ring. */
+@media ( forced-colors: active ) {
+	.mfy-dot {
+		border-color: CanvasText;
+	}
+
+	.mfy-dot.is-done {
+		forced-color-adjust: none;
+		border-color: CanvasText;
+		background: CanvasText;
+	}
 }
 
 .mfy-tr__panels {
