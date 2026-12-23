@@ -860,8 +860,9 @@ class Multilify {
 		}
 
 		// And the addresses this site adds: posts at /de/%postname%/, a type or
-		// its archive at /de/, a category shown without its base.
-		foreach ( (array) $wp_rewrite->wp_rewrite_rules() as $regex => $query ) {
+		// its archive at /de/, a category shown without its base. Built afresh:
+		// the stored rules can be older than a plugin that came or went.
+		foreach ( (array) $wp_rewrite->rewrite_rules() as $regex => $query ) {
 			if ( preg_match( '#^\^?(' . preg_quote( $wp_rewrite->root, '#' ) . ')?\(?' . $code . '[/$)]#', $regex ) && ! preg_match( '/[?&]lang=/', $query ) ) {
 				return 'reserved_code';
 			}
@@ -871,7 +872,7 @@ class Multilify {
 		$category = get_category_by_slug( $code );
 
 		if ( $category && ! $category->parent && 0 === strpos( $wp_rewrite->permalink_structure, '/' . $wp_rewrite->root . '%category%' ) ) {
-			return 'code_in_use';
+			return 'reserved_code';
 		}
 
 		foreach ( $this->get_translatable_post_types() as $post_type ) {
