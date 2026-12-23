@@ -110,7 +110,9 @@ class Multilify {
 		// post type on init at the default priority ran after the flush, so its
 		// addresses were missing from the rules until the next flush.
 		add_action( 'wp_loaded', array( $this, 'maybe_flush_rewrite_rules' ) );
-		// Every language but the default has rules, so they change with it.
+		// Every language but the default has rules, so they change with it, also
+		// when a default is stored for the first time.
+		add_action( 'add_option_multilify_default_language', array( $this, 'request_rewrite_flush' ) );
 		add_action( 'update_option_multilify_default_language', array( $this, 'request_rewrite_flush' ) );
 		add_action( 'init', array( $this, 'register_sitemap_provider' ) );
 		// Schema work waits for an administrator: admin_init also fires for an
@@ -226,14 +228,16 @@ class Multilify {
 		$locale = (string) get_option( 'multilify_default_language' );
 
 		if ( '' === $locale ) {
-			// The stored setting first, because get_locale() answers for the
-			// request: a plugin that shows the admin or a visitor another
-			// language filters it, and a network activation, which walks every
-			// site in one request, gets the language of the site it began on.
-			$locale = (string) get_option( 'WPLANG', is_multisite() ? get_site_option( 'WPLANG' ) : '' );
+			// The setting itself, because get_locale() answers for the request: a
+			// plugin that shows the admin or a visitor another language filters
+			// it, and a network activation, which walks every site in one
+			// request, gets the language of the site it began on.
+			$locale = get_option( 'WPLANG', is_multisite() ? get_site_option( 'WPLANG' ) : false );
 
-			if ( '' === $locale && ! ( is_multisite() && ms_is_switched() ) ) {
-				$locale = get_locale();
+			// Empty is English. Never saved, the language is the one in
+			// wp-config.php or of a localized download, as in get_locale().
+			if ( false === $locale ) {
+				$locale = defined( 'WPLANG' ) ? WPLANG : ( $GLOBALS['wp_local_package'] ?? '' );
 			}
 		}
 
@@ -281,8 +285,10 @@ class Multilify {
 
 		if ( empty( $languages ) ) {
 			$languages = array( $this->starter_language() );
-			update_option( 'multilify_languages', $languages );
+			// The default first: a request cut off in between leaves one the next
+			// request starts from, where a list alone was read as English.
 			update_option( 'multilify_default_language', $languages[0]['code'] );
+			update_option( 'multilify_languages', $languages );
 		}
 
 		return $languages;
@@ -846,13 +852,26 @@ class Multilify {
 		// WordPress sends to the dashboard or the login screen.
 		$reserved = array_merge(
 			array( 'page', 'wp', 'index', 'tag', 'date', 'type', 'order', 'paged', 'cpage', 'rest', 'admin', 'login', 'dashboard' ),
-			$this->reserved_slugs(),
-			// Every post's address may open with a word: /de/%postname%/.
-			array( strtok( $wp_rewrite->front, '/' ) )
+			$this->reserved_slugs()
 		);
 
 		if ( in_array( $code, $reserved, true ) ) {
 			return 'reserved_code';
+		}
+
+		// And the addresses this site adds: posts at /de/%postname%/, a type or
+		// its archive at /de/, a category shown without its base.
+		foreach ( (array) $wp_rewrite->wp_rewrite_rules() as $regex => $query ) {
+			if ( preg_match( '#^\^?(' . preg_quote( $wp_rewrite->root, '#' ) . ')?\(?' . $code . '[/$)]#', $regex ) && ! preg_match( '/[?&]lang=/', $query ) ) {
+				return 'reserved_code';
+			}
+		}
+
+		// Under /%category%/%postname%/ a category opens its posts' addresses.
+		$category = get_category_by_slug( $code );
+
+		if ( $category && ! $category->parent && 0 === strpos( $wp_rewrite->permalink_structure, '/' . $wp_rewrite->root . '%category%' ) ) {
+			return 'code_in_use';
 		}
 
 		foreach ( $this->get_translatable_post_types() as $post_type ) {
