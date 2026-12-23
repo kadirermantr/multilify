@@ -561,6 +561,16 @@ msgstr ""
 "Bu adreste zaten bir yazı ya da sayfa var. Önce onun adres son ekini "
 "değiştirin ya da başka bir kod seçin."
 
+#. translators: %s: address prefix, such as /de/.
+#: includes/views/parts/notices.php:32
+#, php-format
+msgid ""
+"The current default would move to %s, but your site already uses that "
+"address. Change that address first."
+msgstr ""
+"Şimdiki varsayılan dil %s adresine taşınacaktı, ancak siteniz bu adresi "
+"zaten kullanıyor. Önce o adresi değiştirin."
+
 #: includes/views/parts/notices.php:31
 msgid "Another language already uses that flag. Pick a different one."
 msgstr "Bu bayrağı başka bir dil kullanıyor. Farklı bir bayrak seçin."

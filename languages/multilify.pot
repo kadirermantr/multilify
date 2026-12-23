@@ -509,6 +509,14 @@ msgid ""
 "another code."
 msgstr ""
 
+#. translators: %s: address prefix, such as /de/.
+#: includes/views/parts/notices.php:32
+#, php-format
+msgid ""
+"The current default would move to %s, but your site already uses that "
+"address. Change that address first."
+msgstr ""
+
 #: includes/views/parts/notices.php:31
 msgid "Another language already uses that flag. Pick a different one."
 msgstr ""

@@ -647,6 +647,12 @@
 	line-height: 1;
 }
 
+/* A language without a flag starts at its name, not after the gap. */
+.mfy-lang__flag:empty,
+.mfy-tr__flag:empty {
+	display: none;
+}
+
 .mfy-grid {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) 300px;

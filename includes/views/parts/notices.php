@@ -28,6 +28,8 @@ if ( isset( $_GET['multilify_error'] ) ) : // phpcs:ignore WordPress.Security.No
 		'delete_default' => __( 'Set another language as the default before deleting this one.', 'multilify' ),
 		'reserved_code'  => __( 'WordPress already serves that address, so a language cannot take it. Pick another code.', 'multilify' ),
 		'code_in_use'    => __( 'A post or page already lives at that address. Change its slug first, or pick another code.', 'multilify' ),
+		/* translators: %s: address prefix, such as /de/. */
+		'default_in_use' => sprintf( __( 'The current default would move to %s, but your site already uses that address. Change that address first.', 'multilify' ), '/' . $default_language . '/' ),
 		'duplicate_flag' => __( 'Another language already uses that flag. Pick a different one.', 'multilify' ),
 	);
 	$multilify_error_text     = isset( $multilify_error_messages[ $multilify_error ] )

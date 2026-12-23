@@ -98,16 +98,8 @@ register_activation_hook( __FILE__, 'multilify_activate' );
  * Set one site up.
  */
 function multilify_activate_site() {
-	// Set default options if they don't exist.
-	if ( ! get_option( 'multilify_languages' ) ) {
-		update_option( 'multilify_languages', Multilify::starter_languages() );
-	}
-
-	if ( ! get_option( 'multilify_default_language' ) ) {
-		update_option( 'multilify_default_language', Multilify::starter_default_language() );
-	}
-
-	// Setup rewrite rules before flushing.
+	// Setup rewrite rules before flushing. A site without languages gets its
+	// own as the first one on the way.
 	$multilify = multilify();
 	$multilify->setup_rewrite_rules();
 
