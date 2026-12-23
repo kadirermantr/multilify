@@ -76,6 +76,7 @@ Changes
 
 Fixes
 * An address that opens with the default language's code and leads to something of your own, such as a page at `/en/about/` on an English site or the permalink structure `/en/%postname%/`, was redirected to one that does not exist
+* Adding a language took over addresses of your own that begin with its code, such as a post type at `/fr/`. That code is refused now, with the reason
 * With two packs of the site's language installed, such as German and formal German, WordPress printed its own words from the wrong one
 * The language switcher had no styles on a site with one language
 * On WordPress 7.2, a slug that was already taken and got a number logged a deprecation notice
