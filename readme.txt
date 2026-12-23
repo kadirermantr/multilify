@@ -4,7 +4,7 @@ Tags: multilingual, translation, language, i18n, localization
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.9.0
+Stable tag: 1.10.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -68,6 +68,18 @@ On [multilify.com](https://multilify.com/en/faq): addresses, search engines, cac
 
 == Changelog ==
 
+= 1.10.0 =
+Changes
+* A new install starts with one language, the site's own, as the default. It started with English and Turkish, so the pages of a German site were marked as English until somebody changed the default
+* With one language, the editor no longer shows an empty Translations box. It appears with the second language, and an entry that already holds text in it keeps the box
+* Make default is refused, with the reason, while something of your own lives under the current default's code. That language would get a prefix there and hide it
+
+Fixes
+* An address that opens with the default language's code and leads to something of your own, such as a page at `/en/about/` on an English site or the permalink structure `/en/%postname%/`, was redirected to one that does not exist
+* With two packs of the site's language installed, such as German and formal German, WordPress printed its own words from the wrong one
+* The language switcher had no styles on a site with one language
+* On WordPress 7.2, a slug that was already taken and got a number logged a deprecation notice
+
 = 1.9.0 =
 New
 * A Language Switcher block for the block editor, the Site Editor and widget areas, with options for flags and names
@@ -115,6 +127,9 @@ Admin
 Earlier versions are listed in the [release notes](https://multilify.com/en/releases).
 
 == Upgrade Notice ==
+
+= 1.10.0 =
+A new install starts with your site's own language instead of English and Turkish. Pages kept under the default language's own code stay where they are. Existing sites keep their languages, and there is nothing to do after updating.
 
 = 1.9.0 =
 Adds a language switcher block, archives under each language prefix, translatable excerpts and terms, and fixes for addresses, slugs, canonicals and caching. Nothing to do after updating.
