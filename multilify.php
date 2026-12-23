@@ -76,7 +76,7 @@ add_action( 'init', 'multilify_load_bundled_translations' );
  * @param string      $domain   Text domain.
  * @param string      $mofile   Path of the file WordPress is about to load.
  * @param string|null $locale   Locale. WordPress passes it since 6.2.
- * @return bool True when the translations are loaded.
+ * @return bool True when the pack and the plugin's file are loaded.
  */
 function multilify_complete_language_pack( $override, $domain, $mofile, $locale = null ) {
 	static $loading = false;
@@ -89,18 +89,23 @@ function multilify_complete_language_pack( $override, $domain, $mofile, $locale 
 	$own  = MULTILIFY_PLUGIN_DIR . 'languages/' . basename( $mofile );
 
 	// After a language switch WordPress asks for the file it loaded last, which
-	// is the plugin's own. Any other path was picked by something
-	// else and is left to it.
+	// is the plugin's own. Any other path was picked by something else.
 	if ( $mofile !== $pack && $mofile !== $own ) {
 		return $override;
 	}
 
-	$loading     = true;
-	$pack_loaded = load_textdomain( $domain, $pack, $locale );
-	$own_loaded  = load_textdomain( $domain, $own, $locale );
-	$loading     = false;
+	$loading = true;
+	$loaded  = load_textdomain( $domain, $pack, $locale );
 
-	return $pack_loaded || $own_loaded;
+	if ( $loaded ) {
+		load_textdomain( $domain, $own, $locale );
+	}
+
+	$loading = false;
+
+	// Without a pack WordPress goes on by itself: 6.1 to 6.6 only remember the
+	// plugin's folder for later language switches when the pack was not found.
+	return $loaded;
 }
 add_filter( 'override_load_textdomain', 'multilify_complete_language_pack', 10, 4 );
 
