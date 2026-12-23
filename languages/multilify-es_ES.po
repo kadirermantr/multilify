@@ -570,6 +570,16 @@ msgstr ""
 "En esa dirección ya hay una entrada o una página. Cambia antes su slug, o "
 "elige otro código."
 
+#. translators: %s: address prefix, such as /de/.
+#: includes/views/parts/notices.php:32
+#, php-format
+msgid ""
+"The current default would move to %s, but your site already uses that "
+"address. Change that address first."
+msgstr ""
+"El idioma predeterminado actual pasaría a la dirección %s, pero tu sitio ya "
+"la usa. Cambia antes esa dirección."
+
 #: includes/views/parts/notices.php:31
 msgid "Another language already uses that flag. Pick a different one."
 msgstr "Otro idioma ya usa esa bandera. Elige otra."

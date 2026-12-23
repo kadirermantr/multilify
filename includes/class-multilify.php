@@ -110,6 +110,8 @@ class Multilify {
 		// post type on init at the default priority ran after the flush, so its
 		// addresses were missing from the rules until the next flush.
 		add_action( 'wp_loaded', array( $this, 'maybe_flush_rewrite_rules' ) );
+		// Every language but the default has rules, so they change with it.
+		add_action( 'update_option_multilify_default_language', array( $this, 'request_rewrite_flush' ) );
 		add_action( 'init', array( $this, 'register_sitemap_provider' ) );
 		// Schema work waits for an administrator: admin_init also fires for an
 		// anonymous admin-ajax.php request, and an ALTER TABLE has no place there.
@@ -186,8 +188,9 @@ class Multilify {
 		add_filter( 'comment_post_redirect', array( $this, 'filter_comment_post_redirect' ), 10, 2 );
 
 		// The default language has no prefix of its own, so an address carrying
-		// one is sent to the address without it.
-		add_action( 'template_redirect', array( $this, 'redirect_default_language_prefix' ), 9 );
+		// one is sent to the address without it. WordPress finds nothing there,
+		// and plugins that send every 404 to the home page act on wp too.
+		add_action( 'wp', array( $this, 'redirect_default_language_prefix' ), 0 );
 		// Redirect first-time visitors to the language their browser asks for.
 		add_action( 'template_redirect', array( $this, 'maybe_redirect_to_browser_language' ) );
 		// A language may carry a site title and tagline of its own.
@@ -210,48 +213,76 @@ class Multilify {
 	}
 
 	/**
-	 * The languages a fresh install starts with.
+	 * The language a site without any starts with: its own.
 	 *
-	 * Activation and the runtime fallback both read the list here, so a site can
-	 * never end up with a default language that has no entry of its own.
+	 * The entries already there are written in it. Starting every site with
+	 * English marked a German site's pages as English until somebody changed
+	 * the default, with the theme's own words in English around them.
 	 *
-	 * @return array List of languages.
+	 * @return array Language record.
 	 */
-	public static function starter_languages() {
+	private function starter_language() {
+		// A default that outlived its list names the language the site is in.
+		$locale = (string) get_option( 'multilify_default_language' );
+
+		if ( '' === $locale ) {
+			// The stored setting first, because get_locale() answers for the
+			// request: a plugin that shows the admin or a visitor another
+			// language filters it, and a network activation, which walks every
+			// site in one request, gets the language of the site it began on.
+			$locale = (string) get_option( 'WPLANG', is_multisite() ? get_site_option( 'WPLANG' ) : '' );
+
+			if ( '' === $locale && ! ( is_multisite() && ms_is_switched() ) ) {
+				$locale = get_locale();
+			}
+		}
+
+		// de_CH is German from Switzerland. WordPress runs in en_US until a
+		// language is chosen, so that one names no country.
+		$parts   = array();
+		$code    = preg_match( '/^([a-z]{2,5})(?:_([A-Z]{2}))?(?:_|$)/', $locale, $parts ) ? $parts[1] : 'en';
+		$country = isset( $parts[2] ) && 'en_US' !== $locale ? $parts[2] : '';
+		$catalog = $this->get_language_catalog();
+
+		if ( isset( $catalog[ $code ] ) ) {
+			$name = $catalog[ $code ]['name'];
+			$flag = $catalog[ $code ]['flag'];
+		} else {
+			// The function comes with PHP's intl alone. The Locale class can be a
+			// plugin's stand-in, which throws when asked for a name.
+			$name = function_exists( 'locale_get_display_language' ) ? ucfirst( (string) locale_get_display_language( $code, $code ) ) : $code;
+			$flag = '';
+		}
+
+		// The country's flag, 🇧🇷 for pt_BR: its two letters as regional
+		// indicators. Not one the catalog gives to a language, because the Add
+		// dialog offers no language whose flag is taken: a Galician site,
+		// gl_ES, could not have picked Spanish.
+		if ( '' !== $country ) {
+			$country_flag = "\xF0\x9F\x87" . chr( ord( $country[0] ) + 101 ) . "\xF0\x9F\x87" . chr( ord( $country[1] ) + 101 );
+			$flag         = in_array( $country_flag, wp_list_pluck( $catalog, 'flag' ), true ) ? $flag : $country_flag;
+		}
+
 		return array(
-			array(
-				'code' => 'en',
-				'name' => 'English',
-				'flag' => '🇬🇧',
-			),
-			array(
-				'code' => 'tr',
-				'name' => 'Türkçe',
-				'flag' => '🇹🇷',
-			),
+			'code' => $code,
+			'name' => $name,
+			'flag' => $flag,
 		);
 	}
 
 	/**
-	 * The default language a fresh install starts with.
-	 *
-	 * @return string Language code.
-	 */
-	public static function starter_default_language() {
-		$starter = self::starter_languages();
-
-		return $starter[0]['code'];
-	}
-
-	/**
 	 * Get all configured languages
+	 *
+	 * A site without any gets its own language here, stored as the default as
+	 * well, so the default can never be a language with no entry of its own.
 	 */
 	public function get_languages() {
 		$languages = get_option( 'multilify_languages', array() );
 
 		if ( empty( $languages ) ) {
-			$languages = self::starter_languages();
+			$languages = array( $this->starter_language() );
 			update_option( 'multilify_languages', $languages );
+			update_option( 'multilify_default_language', $languages[0]['code'] );
 		}
 
 		return $languages;
@@ -261,7 +292,18 @@ class Multilify {
 	 * Get default language
 	 */
 	public function get_default_language() {
-		return get_option( 'multilify_default_language', self::starter_default_language() );
+		$default = get_option( 'multilify_default_language' );
+
+		if ( false === $default ) {
+			// Stores both on a site that has neither.
+			$this->get_languages();
+			// A list stored without a default is from before 1.10.0, on a site
+			// of a network that was never activated by itself. It was served
+			// with English as the default, and its addresses follow from that.
+			$default = get_option( 'multilify_default_language', 'en' );
+		}
+
+		return $default;
 	}
 
 	/**
@@ -292,14 +334,18 @@ class Multilify {
 	/**
 	 * Read the language off the request path.
 	 *
+	 * The default language has no prefix. An address that opens with its code
+	 * is the site's own: the /de/ section of a German site, for one.
+	 *
 	 * @return array Whether the address carries a prefix, and the language code.
 	 */
 	private function request_language() {
 		$segments = $this->get_request_path_segments();
-		$codes    = wp_list_pluck( $this->get_languages(), 'code' );
+		$default  = $this->get_default_language();
+		$codes    = array_diff( wp_list_pluck( $this->get_languages(), 'code' ), array( $default ) );
 		$prefixed = ! empty( $segments[0] ) && in_array( $segments[0], $codes, true );
 
-		return array( $prefixed, $prefixed ? $segments[0] : $this->get_default_language() );
+		return array( $prefixed, $prefixed ? $segments[0] : $default );
 	}
 
 	/**
@@ -423,14 +469,14 @@ class Multilify {
 	 * the switcher itself and pages without one never load it.
 	 */
 	public function enqueue_frontend_assets() {
-		// One language has no switcher to style, and nothing to remember.
-		if ( count( $this->get_languages() ) < 2 ) {
-			return;
-		}
-
 		wp_register_style( 'multilify', MULTILIFY_ASSETS_URL . 'css/multilify.css', array(), MULTILIFY_VERSION );
 		wp_style_add_data( 'multilify', 'path', MULTILIFY_PLUGIN_DIR . 'assets/css/multilify.css' );
-		wp_enqueue_style( 'multilify' );
+
+		// A site with one language rarely has a switcher to style, so there the
+		// switcher asks for it itself.
+		if ( count( $this->get_languages() ) > 1 ) {
+			wp_enqueue_style( 'multilify' );
+		}
 	}
 
 	/**
@@ -718,8 +764,16 @@ class Multilify {
 					break;
 				}
 
+				$current = $this->get_default_language();
+
+				// The language that stops being the default gets a prefix now, and
+				// the /de/ section of a German site would go quiet under it.
+				if ( $current !== $default_lang && $this->language_code_exists( $current, $languages ) && '' !== $this->language_code_conflict( $current ) ) {
+					$error = 'default_in_use';
+					break;
+				}
+
 				update_option( 'multilify_default_language', $default_lang );
-				// Default language change doesn't need rewrite flush.
 				break;
 
 			case 'save_settings':
@@ -781,16 +835,20 @@ class Multilify {
 	 * over whatever WordPress served there before. Both cases are refused rather
 	 * than warned about, because the loser goes quiet with no sign of why.
 	 *
-	 * @param string $code Language code being added.
+	 * @param string $code Language code about to become a prefix.
 	 * @return string Error key, or an empty string when the code is free.
 	 */
 	private function language_code_conflict( $code ) {
+		global $wp_rewrite;
+
 		// The words WordPress itself answers to at the top level. A code of
 		// atom took the Atom feed's address, and admin or login the shortcut
 		// WordPress sends to the dashboard or the login screen.
 		$reserved = array_merge(
 			array( 'page', 'wp', 'index', 'tag', 'date', 'type', 'order', 'paged', 'cpage', 'rest', 'admin', 'login', 'dashboard' ),
-			$this->reserved_slugs()
+			$this->reserved_slugs(),
+			// Every post's address may open with a word: /de/%postname%/.
+			array( strtok( $wp_rewrite->front, '/' ) )
 		);
 
 		if ( in_array( $code, $reserved, true ) ) {
@@ -971,9 +1029,20 @@ class Multilify {
 	public function add_translation_meta_boxes( $post_type = '', $post = null ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Signature set by the add_meta_boxes action.
 		$post_types = $this->get_translatable_post_types();
 		$languages  = $this->get_languages();
+		$default    = $this->get_default_language();
 
-		if ( empty( $languages ) ) {
-			return;
+		// With no other language the box would only ask for the original a second
+		// time. An entry that already holds something in it keeps the box.
+		if ( ! array_diff( wp_list_pluck( $languages, 'code' ), array( $default ) ) ) {
+			$held = '';
+
+			foreach ( $post instanceof WP_Post ? array( 'title', 'slug', 'content', 'excerpt' ) : array() as $field ) {
+				$held .= $this->get_translation( $post->ID, $field, $default );
+			}
+
+			if ( '' === $held ) {
+				return;
+			}
 		}
 
 		// One panel for every language, switched with tabs: a box per language
@@ -1456,7 +1525,9 @@ class Multilify {
 
 		// A slug of digits alone reads as a year or a page number.
 		while ( in_array( $unique, $taken, true ) || preg_match( '/^[0-9]+$/', $unique ) ) {
-			$unique = _truncate_post_slug( $slug, 200 - ( strlen( (string) $suffix ) + 1 ) ) . '-' . $suffix;
+			$length = 200 - ( strlen( (string) $suffix ) + 1 );
+			// WordPress 7.2 renamed the function and logs a notice for the old name.
+			$unique = ( function_exists( 'wp_truncate_slug' ) ? wp_truncate_slug( $slug, $length ) : _truncate_post_slug( $slug, $length ) ) . '-' . $suffix;
 			++$suffix;
 		}
 
@@ -2327,8 +2398,7 @@ class Multilify {
 
 		list( $prefixed, $lang ) = $this->request_language();
 
-		// The default language's prefix is handled by its own redirect.
-		if ( ! $prefixed || $lang === $this->get_default_language() ) {
+		if ( ! $prefixed ) {
 			return $redirect_url;
 		}
 
@@ -2828,6 +2898,7 @@ class Multilify {
 		global $wp_rewrite;
 
 		$languages     = $this->get_languages();
+		$default       = $this->get_default_language();
 		$comments_base = $wp_rewrite instanceof WP_Rewrite && $wp_rewrite->comments_base ? preg_quote( $wp_rewrite->comments_base, '#' ) : 'comments';
 
 		// Rules from an earlier call, on another site of a network for one,
@@ -2836,6 +2907,11 @@ class Multilify {
 
 		foreach ( $languages as $language ) {
 			$lang_code = $language['code'];
+
+			// The default language has no prefix, see request_language().
+			if ( $default === $lang_code ) {
+				continue;
+			}
 
 			// Home page with language.
 			add_rewrite_rule(
@@ -3981,6 +4057,7 @@ class Multilify {
 		}
 
 		wp_enqueue_script( 'multilify' );
+		wp_enqueue_style( 'multilify' );
 
 		ob_start();
 		?>
@@ -4309,26 +4386,27 @@ class Multilify {
 	}
 
 	/**
-	 * Send an address carrying the default language's prefix to the bare one.
+	 * Send an address carrying the default language's code to the bare one.
 	 *
-	 * The rules are registered for every language, the default included, so
-	 * /en/entry/ and /en/ answered 200 beside /entry/ and /, which is the
-	 * duplicate address the prefix-free default exists to avoid.
+	 * The default has no prefix, but links may carry one: somebody typed it,
+	 * or it was printed while another language was the default.
 	 */
 	public function redirect_default_language_prefix() {
-		global $wp_rewrite;
-
-		if ( is_admin() || is_trackback() || ! $this->is_redirectable_request() ) {
-			return;
-		}
-
-		list( $prefixed, $lang ) = $this->request_language();
-
-		if ( ! $prefixed || $lang !== $this->get_default_language() ) {
-			return;
-		}
+		global $wp_rewrite, $wp_query;
 
 		$segments = $this->get_request_path_segments();
+
+		if ( is_admin() || is_trackback() || empty( $segments[0] ) || $this->get_default_language() !== $segments[0] ) {
+			return;
+		}
+
+		// What the site keeps at that address stays there. A 404 is not the only
+		// sign that it keeps nothing: core answers a feed or a search of nothing
+		// with an empty list, and without permalinks it serves the home.
+		if ( get_option( 'permalink_structure' ) && ! is_404() && ( $wp_query->posts || get_queried_object() ) ) {
+			return;
+		}
+
 		array_shift( $segments );
 
 		// Under PATHINFO permalinks the bare address is reached through index.php/.
@@ -4336,8 +4414,10 @@ class Multilify {
 		$path   = implode( '/', array_filter( $segments ) );
 		$target = home_url( '' !== $path ? user_trailingslashit( '/' . $root . $path ) : '/' );
 
-		// The query string travels along: /en/?s=harbour lost its search.
-		wp_safe_redirect( $this->with_query_string( $target ), 301 );
+		// The query string travels along: /en/?s=harbour lost its search. A form
+		// on a page from before the default changed posts here, and 308 is the
+		// redirect that keeps what it sent.
+		wp_safe_redirect( $this->with_query_string( $target ), $this->is_redirectable_request() ? 301 : 308 );
 		exit;
 	}
 
@@ -4580,6 +4660,14 @@ class Multilify {
 	 * @return string Locale such as de_DE, or '' when none is installed.
 	 */
 	private function installed_locale_for( $lang ) {
+		// The site's own locale comes first: with both packs installed, a site
+		// in formal German (de_DE_formal) was printed in the informal one.
+		$site_locale = get_locale();
+
+		if ( $site_locale === $lang || 0 === strpos( $site_locale, $lang . '_' ) ) {
+			return $site_locale;
+		}
+
 		// strtr, not strtoupper: the C library maps i to İ under a Turkish locale.
 		$preferred = $lang . '_' . strtr( $lang, 'abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' );
 		$installed = get_available_languages();

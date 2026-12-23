@@ -575,6 +575,16 @@ msgstr ""
 "Unter dieser Adresse liegt bereits ein Beitrag oder eine Seite. Ändere "
 "zuerst deren Titelform, oder wähle einen anderen Code."
 
+#. translators: %s: address prefix, such as /de/.
+#: includes/views/parts/notices.php:32
+#, php-format
+msgid ""
+"The current default would move to %s, but your site already uses that "
+"address. Change that address first."
+msgstr ""
+"Die bisherige Standardsprache bekäme die Adresse %s, aber dort liegt bereits "
+"etwas. Ändere zuerst diese Adresse."
+
 #: includes/views/parts/notices.php:31
 msgid "Another language already uses that flag. Pick a different one."
 msgstr "Diese Flagge nutzt schon eine andere Sprache. Wähle eine andere."
