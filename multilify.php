@@ -65,6 +65,46 @@ function multilify_load_bundled_translations() {
 add_action( 'init', 'multilify_load_bundled_translations' );
 
 /**
+ * Fill what a WordPress.org language pack lacks from the plugin's own file.
+ *
+ * WordPress stops at the pack when there is one, so a pack with half of the
+ * strings left the other half in English although languages/ holds them all.
+ * The file loaded first wins, which keeps the wording the pack's translators
+ * chose.
+ *
+ * @param bool        $override Whether something else has loaded the file.
+ * @param string      $domain   Text domain.
+ * @param string      $mofile   Path of the file WordPress is about to load.
+ * @param string|null $locale   Locale. WordPress passes it since 6.2.
+ * @return bool True when the translations are loaded.
+ */
+function multilify_complete_language_pack( $override, $domain, $mofile, $locale = null ) {
+	static $loading = false;
+
+	if ( $override || $loading || 'multilify' !== $domain ) {
+		return $override;
+	}
+
+	$pack = WP_LANG_DIR . '/plugins/' . basename( $mofile );
+	$own  = MULTILIFY_PLUGIN_DIR . 'languages/' . basename( $mofile );
+
+	// After a language switch WordPress asks for the file it loaded last, which
+	// is the plugin's own. Any other path was picked by something
+	// else and is left to it.
+	if ( $mofile !== $pack && $mofile !== $own ) {
+		return $override;
+	}
+
+	$loading     = true;
+	$pack_loaded = load_textdomain( $domain, $pack, $locale );
+	$own_loaded  = load_textdomain( $domain, $own, $locale );
+	$loading     = false;
+
+	return $pack_loaded || $own_loaded;
+}
+add_filter( 'override_load_textdomain', 'multilify_complete_language_pack', 10, 4 );
+
+/**
  * Helper function for language switcher.
  *
  * @param array $args {
