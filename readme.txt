@@ -70,7 +70,7 @@ On [multilify.com](https://multilify.com/en/faq): addresses, search engines, cac
 
 = 1.10.1 =
 Fixes
-* Where the language pack from WordPress.org holds only some of the plugin's texts, the others appeared in English, about half of them on a Spanish site. The translations that come with the plugin now fill the gaps, and the pack's own wording is kept
+* Where the language pack from WordPress.org holds only some of the plugin's texts, the others appeared in English, about half of them on a Spanish site. The translations that come with the plugin now fill the gaps
 
 = 1.10.0 =
 Changes
