@@ -4,7 +4,7 @@ Tags: multilingual, translation, language, i18n, localization
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.10.0
+Stable tag: 1.10.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -68,6 +68,10 @@ On [multilify.com](https://multilify.com/en/faq): addresses, search engines, cac
 
 == Changelog ==
 
+= 1.10.1 =
+Fixes
+* Where the language pack from WordPress.org holds only some of the plugin's texts, the others appeared in English, about half of them on a Spanish site. The translations that come with the plugin now fill the gaps, and the pack's own wording is kept
+
 = 1.10.0 =
 Changes
 * A new install starts with one language, the site's own, as the default. It started with English and Turkish, so the pages of a German site were marked as English until somebody changed the default
@@ -128,6 +132,9 @@ Admin
 Earlier versions are listed in the [release notes](https://multilify.com/en/releases).
 
 == Upgrade Notice ==
+
+= 1.10.1 =
+Completes the plugin's own screens where the language pack from WordPress.org is only half translated, as in Spanish. Nothing to do after updating.
 
 = 1.10.0 =
 A new install starts with your site's own language instead of English and Turkish. Pages kept under the default language's own code stay where they are. Existing sites keep their languages, and there is nothing to do after updating.
