@@ -35,6 +35,7 @@ define( 'MULTILIFY_ASSETS_URL', MULTILIFY_PLUGIN_URL . 'assets/' );
 require_once MULTILIFY_INCLUDES_DIR . 'class-multilify.php';
 require_once MULTILIFY_INCLUDES_DIR . 'class-multilify-integrations.php';
 require_once MULTILIFY_INCLUDES_DIR . 'class-multilify-woocommerce.php';
+require_once MULTILIFY_INCLUDES_DIR . 'functions.php';
 
 /**
  * Initialize the plugin.

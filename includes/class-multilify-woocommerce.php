@@ -302,7 +302,8 @@ class Multilify_Woocommerce {
 
 		$home = (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH );
 		// The language home carries index.php/ under PATHINFO permalinks, as the language's own addresses do.
-		$base = trailingslashit( (string) wp_parse_url( $this->plugin->get_language_url( $lang ), PHP_URL_PATH ) );
+		// Unfiltered: the request has to come back under the prefix the plugin reads the language from.
+		$base = trailingslashit( (string) wp_parse_url( $this->plugin->get_unfiltered_language_url( $lang ), PHP_URL_PATH ) );
 
 		return 0 === strpos( $endpoint, $home ) ? $base . substr( $endpoint, strlen( $home ) ) : $endpoint;
 	}

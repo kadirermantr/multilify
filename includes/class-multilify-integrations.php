@@ -151,7 +151,7 @@ class Multilify_Integrations {
 				$target = ( $post instanceof WP_Post && ! $this->plugin->has_translated_text( $post->ID, $lang ) ) ? $this->plugin->get_default_language() : $lang;
 				$moved  = $this->plugin->get_language_url( $target );
 
-				return '' === $tail ? $moved : trailingslashit( $moved ) . $tail;
+				return $this->plugin->append_to_url( $moved, $tail );
 			}
 		}
 
