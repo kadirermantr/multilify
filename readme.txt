@@ -1,6 +1,6 @@
 === Multilify ===
 Contributors: kadirerman
-Tags: multilingual, translation, language, i18n, localization
+Tags: multilingual, translation, translate, language switcher, hreflang
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
@@ -8,63 +8,149 @@ Stable tag: 1.10.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Make your WordPress site multilingual without copying posts. Each translation lives in the original post, with its own address.
+Make your site multilingual. You write each translation in the original post, it gets its own address, and your current addresses stay as they are.
 
 == Description ==
 
-Multilify keeps every translation inside the post it translates. There is no copy per language to keep in sync: one post, and an address for each language.
+Multilify lets you publish a WordPress site in more than one language: you write the translation inside the post you already have, and visitors read it at an address of its own.
+
+It is free. There is no paid version and no account to open.
+
+You write each translation yourself, or your own AI agent does. The plugin does not machine-translate, and it does not send your text anywhere.
+
+The addresses you have now stay as they are. A new language adds addresses beside them:
 
 * `example.com/hello/` is the original
 * `example.com/de/hallo/` and `example.com/es/hola/` are the same post in German and Spanish
 
-= What it does =
+It does not translate menu labels you typed yourself, widgets, your theme's own texts, or pages made with a builder such as Elementor. The full list is under "What It Does Not Do" below.
 
-* Unlimited languages, each with its own address prefix
-* A slug of its own for every language, nested pages included
-* hreflang tags with x-default, a `lang` attribute that follows the page, and a sitemap for each language
-* One Translations box on the post, in the block and the classic editor, with a title, slug and content for each language
-* A language switcher as a block, a shortcode, `[multilify_switcher]`, or a template tag
-* Category, tag, author and date archives under each language prefix, with translatable term names, excerpts and a site title for each language
-* No outbound requests, no account and no pro tier
+= Writing a Translation =
 
-= Learn more =
+* A Translations box on every post and page, in the block editor and the classic editor, with a tab for each language
+* A title, slug and content for each language, and an excerpt on posts. Leave the title or the content empty and the original shows in its place
+* A Copy original button that fills a tab with the original text. Text built from blocks opens in the Code tab, so its layout is kept
+* A Languages column in the Posts and Pages lists that marks which languages each entry has, and a count for each language on the Languages screen
+* Names and descriptions of categories, tags and other public taxonomies, and a site title and tagline for each language
+* On WordPress 6.4 and newer, revisions keep and restore the title, content and excerpt of each translation
+* Unlimited languages, each with a code of two to five lowercase letters, such as `de` or `tr`. A regional code such as `pt-br` does not fit
+* Posts and pages from the start, and any other post type after one line of code, the `multilify_post_types` filter
+* On a multisite network, each site has its own list of languages
 
-* [How it works](https://multilify.com/)
+= What Visitors Get =
+
+* A language switcher as a block, a shortcode, `[multilify_switcher]`, or a template tag. On a post it leads to the same post in the other language
+* Menu items that point to a post, page, category or tag lead to the translated address, and show the translated name if you kept the original one as the label
+* Category, tag, author and date archives, and feeds, under each language's address
+* A search that also finds the translated titles and content
+* Comments shared by all languages of a post. Someone who comments on a translated page returns to that page
+* Dates and WordPress's own texts in the language of the page, once that language is installed in WordPress. Arabic, Hebrew and other right-to-left languages switch the direction of the page
+
+= What Search Engines Get =
+
+* hreflang tags, with x-default, for the languages a post has text in
+* A sitemap for each added language, in WordPress's own sitemap index
+* A canonical address that points to the original while a post has no translation
+* A redirect from the old address when you change the slug of a published translation in the box
+* Translated text and addresses passed on to Yoast SEO, Rank Math, SEOPress, All in One SEO, Slim SEO and The SEO Framework
+
+= WooCommerce Products =
+
+A product stays one product in every language, so its price, stock, SKU and orders are shared. You translate its name, slug and long description, after adding products to Multilify with one line of code. The questions below have the line, and what stays untranslated.
+
+= What It Does Not Do =
+
+* Translate for you. There is no machine translation in it
+* Keep a translation up to date. Each one is its own copy of the content, layout included, so a change to the original has to be made in the translations too. The plugin does not point out the difference
+* Hold a translation back as a draft. On a published post, a translation is public as soon as you save
+* Translate typed menu labels, custom links in a menu, widgets, theme texts, custom fields, image alt text, or the slugs of categories and tags
+* Translate pages made with a builder that keeps its own data, such as Elementor
+* Use regional codes such as `pt-br`, or a separate domain for each language
+* Import from another multilingual plugin, or export translations to a file
+
+= Learn More =
+
 * [Documentation](https://multilify.com/en/docs): addresses, the switcher and the filters
-* [Moving over from WPML or Polylang](https://multilify.com/en/migrate)
-* [Questions and answers](https://multilify.com/en/faq)
-* [Release notes](https://multilify.com/en/releases)
+* [Moving from Polylang, WPML or TranslatePress](https://multilify.com/en/migrate)
+* [Translating with an AI agent](https://multilify.com/en/agents)
+* [More questions and answers](https://multilify.com/en/faq)
+* [Source code on GitHub](https://github.com/kadirermantr/multilify)
 
 == Installation ==
 
 1. Install Multilify from Plugins > Add New and activate it
-2. Open Multilify in the admin menu and add your languages. A new install starts with the one your site is set to
-3. If your posts are written in another language, make that one the default, with Make default in its row's menu
-4. Translate a post in its Translations box
-5. Put `[multilify_switcher]` where the language switcher should appear
+2. Open Multilify in the admin menu and add a language. The list starts with the one your site is set to
+3. If your posts are written in another language, add it and choose Make default in the menu of its row
+4. Open a post and fill in its Translations box, below the content. If you do not see the box in the block editor, open the strip named Meta Boxes at the foot of the screen
+5. Save, then open the translation at its own address, such as `example.com/de/hallo/`
+6. Add the Language Switcher block, or `[multilify_switcher]`, where visitors should change language
 
-The [documentation](https://multilify.com/en/docs) covers the rest.
+Language addresses need a permalink structure other than Plain, under Settings > Permalinks. Site Health tells you when that is missing.
 
 == Frequently Asked Questions ==
 
-= Is it free? =
+= Is it really free? =
 
-Yes. There is no pro version and nothing to sign up for.
+Yes. There is no paid version, no account, no word limit and no limit on the number of languages. A slug for each language and the switcher block are included.
 
-= Does it work with page builders? =
+= Does it translate for me? =
 
-Multilify translates content that passes through `the_content`, which covers the block editor and the classic editor. Builders that render from their own stored data, such as Elementor, are not translated.
+No. You type or paste each translation into its box. If you work with an AI agent that can run WP-CLI on your site, [this guide](https://multilify.com/en/agents) tells it how to write the translations. Your text then goes to the agent you chose, not to Multilify.
 
-= Where can I find more answers? =
+= Will it change my URLs? =
 
-On [multilify.com](https://multilify.com/en/faq): addresses, search engines, caching, WooCommerce, multisite and more. For anything else, open a topic in the [support forum](https://wordpress.org/support/plugin/multilify/).
+No. The default language keeps the addresses it has, and every other language gets its own prefix, such as `/de/`. After the prefix, a post or product has its slug alone: `/blog/hello/` becomes `/de/hallo/`. A nested page keeps its parent pages in the address.
+
+= Will visitors be redirected by the language of their browser? =
+
+At your home page, yes, once the site has a second language. A visitor goes to the language of their browser, or to the one they last picked in the switcher. Logged-in users and search engine crawlers are not redirected. To turn it off, clear the checkbox under First visit on the Languages screen.
+
+= What does a visitor see when a post is not translated yet? =
+
+The original text, at that language's address. Search engines are pointed to the original, and the language is left out of the hreflang tags and the sitemap. You can translate a site a few posts at a time.
+
+= What happens if I deactivate or delete it? =
+
+Deactivate it and your original posts stay as you wrote them. The language addresses stop working, the translations stay in the database, and `[multilify_switcher]` shows as plain text where you used it. Deleting the plugin also deletes every translation, and there is no export yet, so deactivate it rather than delete it if you may want them again.
+
+= Does it work with WooCommerce? =
+
+For product names, slugs and long descriptions, yes. Add this to a code snippets plugin or your child theme's `functions.php`, and products get the Translations box:
+
+`add_filter( 'multilify_post_types', function ( $types ) { $types[] = 'product'; return $types; } );`
+
+Price, stock, SKU and orders are shared by all languages. Attributes and variation options are not translated, and WooCommerce's own product page shows the short description in the original language.
+
+= Does it work with my page builder? =
+
+With the block editor and the classic editor, yes. Builders that show a page from their own stored data, such as Elementor, are not translated. Multilify translates what passes through WordPress's `the_content` filter, so if your builder skips it, the page stays in the original language.
+
+= Does it work with my SEO plugin? =
+
+It works with Yoast SEO, Rank Math, SEOPress, All in One SEO, Slim SEO and The SEO Framework. They receive the translated text and addresses for the tags and sitemaps they build, and how much follows differs from one plugin to the next. A title or description you typed into the SEO plugin's own fields is not translated.
+
+= Can I move from Polylang or WPML? =
+
+Yes, but by hand or with a script of your own, because there is no importer. Both keep each translation as a separate post, so you copy its text into the Translations box of the original. Try it on a copy of your site, and read [the migration guide](https://multilify.com/en/migrate) before you start: a prefix such as `/pt-br/` cannot be kept.
+
+= Does it send anything to another server? =
+
+The plugin makes no requests to other servers, and visitors get one cookie of your own site when they pick a language in the switcher. The switcher's flags are emoji. WordPress itself loads emoji images from s.w.org in browsers that cannot draw them, and you can turn the flags off in the block or with `[multilify_switcher show_flag="false"]`.
+
+= What does it add to my database? =
+
+No new tables. Each translation is up to four rows of post meta on the original post: title, slug, content and excerpt. Old slugs are kept so that they can redirect, and revisions keep copies of the text. Translated category and tag names, a few settings and one index on the post meta table complete the list.
+
+= Where can I ask something else? =
+
+In the [support forum](https://wordpress.org/support/plugin/multilify/). For a bug, an [issue on GitHub](https://github.com/kadirermantr/multilify/issues) works too.
 
 == Screenshots ==
 
-1. The Languages screen: every language with its address and how much of the site it already covers
+1. The Languages screen: each language with its address and how many posts and pages are translated
 2. Adding a language: pick one from the list or search for it, and the code, name and flag fill in
-3. The Translations box in the editor: a tab for each language with its own title, slug and content
-4. The language switcher on a published post
+3. The Translations box in the post editor: a tab for each language, with its own title, slug and content
+4. The language switcher at the end of a post, shown here on the English original
 
 == Changelog ==
 
