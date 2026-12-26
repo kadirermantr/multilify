@@ -33,20 +33,30 @@ if ( '' !== $step ) {
 	$_SERVER['PHP_SELF']       = '/index.php';
 	$_SERVER['REQUEST_URI']    = isset( $args['uri'] ) ? $args['uri'] : '/';
 
+	$on_init = array();
+
 	if ( isset( $args['places'] ) ) {
-		// WordPress turns hooks set before it loads into real ones.
-		$GLOBALS['wp_filter'] = array(
-			'init' => array(
-				10 => array(
-					array(
-						'accepted_args' => 0,
-						'function'      => function () use ( $args ) {
-							add_rewrite_endpoint( 'orders', $args['places'] );
-						},
-					),
-				),
-			),
+		$on_init[10][] = array(
+			'accepted_args' => 0,
+			'function'      => function () use ( $args ) {
+				add_rewrite_endpoint( 'orders', $args['places'] );
+			},
 		);
+	}
+
+	if ( isset( $args['late'] ) ) {
+		// A script that stores the list on init, after the plugin built this request's rules.
+		$on_init[20][] = array(
+			'accepted_args' => 0,
+			'function'      => function () use ( $args ) {
+				update_option( 'multilify_languages', $args['late'] );
+			},
+		);
+	}
+
+	if ( $on_init ) {
+		// WordPress turns hooks set before it loads into real ones.
+		$GLOBALS['wp_filter'] = array( 'init' => $on_init );
 	}
 
 	require $wp_path . '/wp-load.php';
@@ -145,12 +155,15 @@ function step_request() {
 }
 
 /**
- * Count the stored rules of the Italian addresses.
+ * Count the stored rules of a language's addresses.
  *
+ * @param array $args The language's code, Italian without one.
  * @return int
  */
-function step_rules() {
-	return count( preg_grep( '#^\^?it/#', array_keys( (array) get_option( 'rewrite_rules' ) ) ) );
+function step_rules( $args ) {
+	$code = isset( $args['code'] ) ? $args['code'] : 'it';
+
+	return count( preg_grep( '#^\^?' . $code . '/#', array_keys( (array) get_option( 'rewrite_rules' ) ) ) );
 }
 
 /**
@@ -316,13 +329,20 @@ if ( ! $state ) {
 	exit( 1 );
 }
 
-register_shutdown_function(
-	function () use ( $state ) {
-		run( 'restore', $state );
-		// The request that rebuilds the rules of the original list.
-		run( 'request' );
+$restored = false;
+$restore  = function () use ( $state, &$restored ) {
+	if ( $restored ) {
+		return;
 	}
-);
+
+	$restored = true;
+	run( 'restore', $state );
+	// The request that rebuilds the rules of the original list.
+	run( 'request' );
+};
+
+// A run that dies on the way still puts the site back.
+register_shutdown_function( $restore );
 
 // 1. A language list written outside the settings screen.
 $got = run( 'add', $state );
@@ -331,6 +351,28 @@ $got = run( 'request' );
 check( 'the next request flushes once', false === $got, $got );
 $got = run( 'rules' );
 check( 'the stored rules hold the new language', $got > 0, $got );
+
+// The same list written on init, after the plugin built the rules of that
+// request: its own flush wrote the rules of the list before, and took the flag.
+$late = array_merge(
+	$state['languages'],
+	array(
+		array(
+			'code' => 'it',
+			'name' => 'Italiano',
+			'flag' => '',
+		),
+		array(
+			'code' => 'pt',
+			'name' => 'Português',
+			'flag' => '',
+		),
+	)
+);
+$got  = run( 'request', array( 'late' => $late ) );
+check( 'a list stored on init, after the rules were built, is flushed in that request', false === $got, $got );
+$got = run( 'rules', array( 'code' => 'pt' ) );
+check( 'and the stored rules hold its new language', $got > 0, $got );
 
 $got = run( 'changes' );
 foreach ( array(
@@ -374,5 +416,9 @@ check( 'an author\'s translation is stored as the same author\'s post', '' !== $
 check( 'and without the custom CSS', ! $got['core strips'] || false === strpos( $got['translation'], 'position:fixed' ), $got['translation'] );
 $got = run( 'save', array( 'user' => $state['admin'] ) );
 check( 'an administrator\'s translation is stored as typed', $got['sent'] === $got['translation'], $got );
+
+// Before the status is read: a restore that fails has to fail the run, and a
+// shutdown function runs after exit() has taken the status.
+$restore();
 
 exit( $failed ? 1 : 0 );

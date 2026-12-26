@@ -3184,6 +3184,10 @@ class Multilify {
 	 */
 	public function maybe_flush_rewrite_rules() {
 		if ( get_option( 'multilify_flush_rewrite_rules' ) ) {
+			// A list or a default stored on init, after this request built its
+			// rules, would be flushed with the rules of the one before it, and
+			// the new language would answer 404 until another flush.
+			$this->setup_rewrite_rules();
 			flush_rewrite_rules();
 			update_option( 'multilify_flush_rewrite_rules', 0, true );
 		}
