@@ -58,6 +58,13 @@ class Multilify {
 	private $restoring_revision = null;
 
 	/**
+	 * Rewrite rules this plugin registered, query by pattern.
+	 *
+	 * @var array
+	 */
+	private $own_rules = array();
+
+	/**
 	 * Get singleton instance
 	 */
 	public static function get_instance() {
@@ -1318,19 +1325,29 @@ class Multilify {
 	 * restore by a user without unfiltered HTML from ever placing markup that
 	 * user could not have saved, the way core filters a restored post_content.
 	 *
+	 * Only the languages the revision holds are filtered, which are the ones
+	 * the restore brought back. A language translated since kept its text, and
+	 * filtering that took an administrator's markup out of a translation this
+	 * restore never placed.
+	 *
 	 * @param int $post_id     Entry restored.
-	 * @param int $revision_id Revision it was restored from. Unused.
+	 * @param int $revision_id Revision it was restored from.
 	 */
-	public function filter_restored_translations( $post_id, $revision_id ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Signature set by the wp_restore_post_revision action.
+	public function filter_restored_translations( $post_id, $revision_id ) {
 		$this->restoring_revision = null;
 
-		if ( current_user_can( 'unfiltered_html' ) || ! in_array( get_post_type( $post_id ), $this->get_translatable_post_types(), true ) ) {
+		// Core keeps block CSS by edit_css alone, so a user trusted with markup
+		// and not with CSS still has a restored content filtered.
+		$trusted = current_user_can( 'unfiltered_html' ) && current_user_can( 'edit_css' );
+
+		// An autosave restores no translation, see add_revisioned_translation_keys().
+		if ( $trusted || wp_is_post_autosave( $revision_id ) || ! in_array( get_post_type( $post_id ), $this->get_translatable_post_types(), true ) ) {
 			return;
 		}
 
-		foreach ( $this->get_languages() as $language ) {
+		foreach ( $this->revision_languages( $revision_id, wp_list_pluck( $this->get_languages(), 'code' ) ) as $code ) {
 			foreach ( array( 'title', 'content', 'excerpt' ) as $field ) {
-				$value = get_post_meta( $post_id, '_multilang_' . $field . '_' . $language['code'], true );
+				$value = get_post_meta( $post_id, '_multilang_' . $field . '_' . $code, true );
 
 				if ( ! is_string( $value ) || '' === $value ) {
 					continue;
@@ -1339,7 +1356,7 @@ class Multilify {
 				$filtered = $this->filter_translation_value( $field, $value );
 
 				if ( $filtered !== $value ) {
-					$this->save_translation_field( $post_id, $field, $language['code'], $filtered );
+					$this->save_translation_field( $post_id, $field, $code, $filtered );
 				}
 			}
 		}
@@ -2952,6 +2969,8 @@ class Multilify {
 		// would otherwise be written into this site's stored rules.
 		$this->remove_rewrite_rules();
 
+		$others = $wp_rewrite instanceof WP_Rewrite ? $wp_rewrite->extra_rules_top : array();
+
 		foreach ( $languages as $language ) {
 			$lang_code = $language['code'];
 
@@ -3124,6 +3143,10 @@ class Multilify {
 			);
 		}
 
+		// What this call added is the plugin's own, and only that is taken out
+		// again: a theme's rule may carry lang= as well.
+		$this->own_rules = $wp_rewrite instanceof WP_Rewrite ? array_diff_assoc( $wp_rewrite->extra_rules_top, $others ) : array();
+
 		// Add lang query var.
 		add_rewrite_tag( '%lang%', '([^&]+)' );
 	}
@@ -3134,16 +3157,24 @@ class Multilify {
 	 * Deactivation flushes after init has already registered the rules, so a
 	 * plain flush wrote them back into the stored rules and /tr/ kept answering,
 	 * with the default text, after the plugin was switched off.
+	 *
+	 * Only the rules setup_rewrite_rules() registered go. Every rule with lang=
+	 * in its query went before, and with them one a theme or another plugin had
+	 * registered for an address of its own.
 	 */
 	public function remove_rewrite_rules() {
 		global $wp_rewrite;
 
-		if ( ! $wp_rewrite instanceof WP_Rewrite || empty( $wp_rewrite->extra_rules_top ) ) {
+		$own             = $this->own_rules;
+		$this->own_rules = array();
+
+		if ( ! $wp_rewrite instanceof WP_Rewrite ) {
 			return;
 		}
 
-		foreach ( array_keys( $wp_rewrite->extra_rules_top ) as $regex ) {
-			if ( preg_match( '/[?&]lang=/', $wp_rewrite->extra_rules_top[ $regex ] ) ) {
+		foreach ( $own as $regex => $query ) {
+			// A pattern registered again since, with another query, is not the plugin's any more.
+			if ( isset( $wp_rewrite->extra_rules_top[ $regex ] ) && $query === $wp_rewrite->extra_rules_top[ $regex ] ) {
 				unset( $wp_rewrite->extra_rules_top[ $regex ] );
 			}
 		}

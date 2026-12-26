@@ -54,6 +54,18 @@ if ( '' !== $step ) {
 		);
 	}
 
+	if ( isset( $args['theme'] ) ) {
+		// A theme's rules that carry the language, one registered before the plugin's own and one after.
+		foreach ( array( 5 => 'early', 20 => 'late' ) as $priority => $name ) {
+			$on_init[ $priority ][] = array(
+				'accepted_args' => 0,
+				'function'      => function () use ( $name ) {
+					add_rewrite_rule( '^theme-' . $name . '/?$', 'index.php?page_id=1&lang=tr', 'top' );
+				},
+			);
+		}
+	}
+
 	if ( $on_init ) {
 		// WordPress turns hooks set before it loads into real ones.
 		$GLOBALS['wp_filter'] = array( 'init' => $on_init );
@@ -123,7 +135,11 @@ function step_restore( $args ) {
 	// Also drops the rules of the endpoint, which this process never registered.
 	Multilify::get_instance()->request_rewrite_flush();
 
-	return true;
+	// Read back: update_option() answers false for a value that was already there.
+	return get_option( 'multilify_default_language' ) === $args['default']
+		&& get_option( 'multilify_languages' ) === $args['languages']
+		&& null === get_post( $args['page'] )
+		&& false === get_userdata( $args['author'] );
 }
 
 /**
@@ -164,6 +180,16 @@ function step_rules( $args ) {
 	$code = isset( $args['code'] ) ? $args['code'] : 'it';
 
 	return count( preg_grep( '#^\^?' . $code . '/#', array_keys( (array) get_option( 'rewrite_rules' ) ) ) );
+}
+
+/**
+ * Which of the given patterns the stored rules hold.
+ *
+ * @param array $args The patterns.
+ * @return array
+ */
+function step_stored( $args ) {
+	return array_values( array_intersect( $args['patterns'], array_keys( (array) get_option( 'rewrite_rules' ) ) ) );
 }
 
 /**
@@ -287,6 +313,57 @@ function step_save( $args ) {
 }
 
 /**
+ * Restore a revision that holds one translation, on an entry that has got a second since.
+ *
+ * @param array $args User who restores, and whether that user is kept from block CSS.
+ * @return array The text both translations held, and what each holds after the restore.
+ */
+function step_revision( $args ) {
+	$plugin = Multilify::get_instance();
+	$codes  = array_values( array_diff( wp_list_pluck( $plugin->get_languages(), 'code' ), array( $plugin->get_default_language() ) ) );
+	$text   = '<!-- wp:paragraph {"style":{"css":"position:fixed"}} -->' . "\n" .
+		'<p>Kept</p><iframe src="https://example.com/"></iframe>' . "\n" . '<!-- /wp:paragraph -->';
+	$post   = wp_insert_post(
+		array(
+			'post_title'   => 'Fixes revision',
+			'post_content' => 'Original',
+			'post_status'  => 'publish',
+			'post_author'  => $args['user'],
+		)
+	);
+
+	// As an administrator stored them, the second after the revision was taken.
+	update_post_meta( $post, '_multilang_content_' . $codes[0], wp_slash( $text ) );
+	$revision = _wp_put_post_revision( $post );
+	update_post_meta( $post, '_multilang_content_' . $codes[1], wp_slash( $text ) );
+
+	if ( ! empty( $args['no css'] ) ) {
+		add_filter(
+			'map_meta_cap',
+			function ( $caps, $cap ) {
+				return 'edit_css' === $cap ? array( 'do_not_allow' ) : $caps;
+			},
+			10,
+			2
+		);
+	}
+
+	wp_set_current_user( $args['user'] );
+	wp_restore_post_revision( $revision );
+
+	$result = array(
+		'supported'   => function_exists( 'wp_post_revision_meta_keys' ),
+		'core strips' => function_exists( 'wp_strip_custom_css_from_blocks' ),
+		'text'        => $text,
+		'restored'    => get_post_meta( $post, '_multilang_content_' . $codes[0], true ),
+		'untouched'   => get_post_meta( $post, '_multilang_content_' . $codes[1], true ),
+	);
+	wp_delete_post( $post, true );
+
+	return $result;
+}
+
+/**
  * Run a step in a process of its own.
  *
  * @param string $step Step name.
@@ -336,7 +413,8 @@ $restore  = function () use ( $state, &$restored ) {
 	}
 
 	$restored = true;
-	run( 'restore', $state );
+	$got      = run( 'restore', $state );
+	check( 'the site is put back as it was', true === $got, $got );
 	// The request that rebuilds the rules of the original list.
 	run( 'request' );
 };
@@ -373,6 +451,24 @@ $got  = run( 'request', array( 'late' => $late ) );
 check( 'a list stored on init, after the rules were built, is flushed in that request', false === $got, $got );
 $got = run( 'rules', array( 'code' => 'pt' ) );
 check( 'and the stored rules hold its new language', $got > 0, $got );
+
+// The flush of a changed list rebuilds the plugin's rules and nobody else's.
+// Every rule with lang= in its query went, whichever side registered first.
+$theme = array( '^theme-early/?$', '^theme-late/?$' );
+$got   = run(
+	'request',
+	array(
+		'late'  => array_slice( $late, 0, -1 ),
+		'theme' => true,
+	)
+);
+check( 'a list stored beside a theme\'s rules is flushed in that request', false === $got, $got );
+$got = run( 'stored', array( 'patterns' => $theme ) );
+check( 'the flush keeps a theme\'s rules that carry lang=', $theme === $got, $got );
+$got = run( 'rules', array( 'code' => 'pt' ) );
+check( 'and drops the rules of the language taken off the list', 0 === $got, $got );
+$got = run( 'rules' );
+check( 'and keeps the rules of the one still on it', $got > 0, $got );
 
 $got = run( 'changes' );
 foreach ( array(
@@ -416,6 +512,27 @@ check( 'an author\'s translation is stored as the same author\'s post', '' !== $
 check( 'and without the custom CSS', ! $got['core strips'] || false === strpos( $got['translation'], 'position:fixed' ), $got['translation'] );
 $got = run( 'save', array( 'user' => $state['admin'] ) );
 check( 'an administrator\'s translation is stored as typed', $got['sent'] === $got['translation'], $got );
+
+// A restore filters what it brought back, for a user who could not have saved
+// it, and leaves a translation the revision does not hold as it was written.
+$got = run( 'revision', array( 'user' => $state['author'] ) );
+
+if ( $got && $got['supported'] ) {
+	check( 'a revision restored by an author has its translation filtered', false !== strpos( $got['restored'], 'Kept' ) && false === strpos( $got['restored'], '<iframe' ) && ( ! $got['core strips'] || false === strpos( $got['restored'], 'position:fixed' ) ), $got['restored'] );
+	check( 'and a translation that revision does not hold stays as it was', $got['text'] === $got['untouched'], $got['untouched'] );
+
+	$got = run(
+		'revision',
+		array(
+			'user'   => $state['admin'],
+			'no css' => true,
+		)
+	);
+	check( 'restored by a user trusted with markup and not with CSS, it keeps the markup and loses the CSS', false !== strpos( $got['restored'], '<iframe' ) && ( ! $got['core strips'] || false === strpos( $got['restored'], 'position:fixed' ) ), $got['restored'] );
+	check( 'and the translation that revision does not hold stays as it was', $got['text'] === $got['untouched'], $got['untouched'] );
+} elseif ( $got ) {
+	echo "skip the revision checks: this WordPress keeps no meta in a revision\n";
+}
 
 // Before the status is read: a restore that fails has to fail the run, and a
 // shutdown function runs after exit() has taken the status.
