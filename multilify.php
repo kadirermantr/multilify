@@ -36,6 +36,17 @@ require_once MULTILIFY_INCLUDES_DIR . 'class-multilify.php';
 require_once MULTILIFY_INCLUDES_DIR . 'class-multilify-integrations.php';
 require_once MULTILIFY_INCLUDES_DIR . 'class-multilify-woocommerce.php';
 require_once MULTILIFY_INCLUDES_DIR . 'functions.php';
+require_once MULTILIFY_INCLUDES_DIR . 'class-multilify-abilities.php';
+
+if ( defined( 'WP_CLI' ) && WP_CLI ) {
+	require_once MULTILIFY_INCLUDES_DIR . 'class-multilify-cli.php';
+	require_once MULTILIFY_INCLUDES_DIR . 'class-multilify-cli-language.php';
+	require_once MULTILIFY_INCLUDES_DIR . 'class-multilify-cli-translation.php';
+
+	WP_CLI::add_command( 'multilify', 'Multilify_CLI' );
+	WP_CLI::add_command( 'multilify language', 'Multilify_CLI_Language' );
+	WP_CLI::add_command( 'multilify translation', 'Multilify_CLI_Translation' );
+}
 
 /**
  * Initialize the plugin.

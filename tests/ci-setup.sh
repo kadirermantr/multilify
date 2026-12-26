@@ -39,6 +39,10 @@ if [ -z "${WP_CLI_PHAR:-}" ]; then
 		echo "The WP-CLI download does not match its published SHA-512." >&2
 		exit 1
 	fi
+
+	# Left beside WordPress, where tests/cli.php can be pointed at it.
+	mv "$WP_CLI_PHAR" "$wp/wp-cli.phar"
+	WP_CLI_PHAR="$wp/wp-cli.phar"
 fi
 
 if [ "$version" = latest ]; then

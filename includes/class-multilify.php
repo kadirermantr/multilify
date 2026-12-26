@@ -247,6 +247,9 @@ class Multilify {
 		// SEO plugins build their own title, canonical and sitemap from the default language.
 		new Multilify_Integrations( $this );
 
+		// What an agent or an automation tool may ask the plugin to do.
+		new Multilify_Abilities( $this );
+
 		// A shop plugin builds its own addresses and reads product fields on its own.
 		new Multilify_Woocommerce( $this );
 	}
@@ -954,7 +957,7 @@ class Multilify {
 		$messages = array(
 			'duplicate_code' => __( 'That language code is already in use. Pick a code no other language uses.', 'multilify' ),
 			'invalid_code'   => __( 'Use 2 to 5 lowercase letters for a language code, such as tr, en or de.', 'multilify' ),
-			'not_found'      => __( 'That language is no longer in the list. Reload the page and try again.', 'multilify' ),
+			'not_found'      => __( 'That language is not in the list.', 'multilify' ),
 			'delete_default' => __( 'Set another language as the default before deleting this one.', 'multilify' ),
 			'reserved_code'  => __( 'WordPress already serves that address, so a language cannot take it. Pick another code.', 'multilify' ),
 			'code_in_use'    => __( 'A post or page already lives at that address. Change its slug first, or pick another code.', 'multilify' ),
