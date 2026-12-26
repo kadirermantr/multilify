@@ -61,8 +61,6 @@ debug.log
 !assets/css/*.min.css
 
 # Testing
-/tests/
-phpunit.xml
 .phpunit.result.cache
 
 # Environment files
