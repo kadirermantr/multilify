@@ -6,58 +6,79 @@
 ![PHP](https://img.shields.io/badge/php-7.4%2B-purple.svg)
 ![License](https://img.shields.io/badge/license-GPL--2.0-orange.svg)
 
-A powerful, lightweight, and **100% free** multilingual content management system for WordPress. Built with performance and simplicity in mind.
+Multilify is a free WordPress plugin for a site in more than one language: you write each translation inside the original post, and it gets an address of its own, such as `example.com/de/hallo/`.
 
-## Features
+![The Translations box in the post editor](.github/assets/editor.webp)
 
-- **Unlimited Languages** - Add as many languages as you need
-- **Custom Slugs** - Set unique URLs for each language version
-- **Performance First** - Advanced caching system with database indexing
-- **Security Hardened** - Built with WordPress security best practices
-- **Visual Editor** - Translate content using the familiar WordPress editor
-- **Language Switcher** - Built-in customizable switcher, as a block, a `[multilify_switcher]` shortcode or a `multilify_switcher()` template tag
-- **Auto Detection** - Browser language detection for first-time visitors, remembered per visitor
-- **SEO Optimized** - Clean URLs, `rel="alternate"` hreflang tags with `x-default` for the languages an entry is translated into, a sitemap per language, and a `<html lang>` attribute and `Content-Language` header that follow the language being viewed
-- **Archives, Excerpts and Terms** - Category, tag, author and date archives under each language prefix, translatable term names, excerpts and a site title and tagline for each language
-- **SEO and Cache Plugins** - Canonicals, titles, descriptions and breadcrumbs of translated pages follow the language next to Yoast SEO, Rank Math, SEOPress, All in One SEO, Slim SEO and The SEO Framework; page caches do not store the redirect at the site root
-- **Translation Progress** - See how complete each language is from the settings screen
-- **Custom Post Types** - Translate any post type through the `multilify_post_types` filter
-- **No External Services** - All translations stored locally on your server
-- **Privacy Focused** - Your content stays on your server
+```bash
+wp plugin install multilify --activate
+```
 
-## Why Multilify?
+Or with Composer:
 
-Unlike bloated translation plugins, Multilify focuses on three core principles:
+```bash
+composer config repositories.wp-packages composer https://repo.wp-packages.org
+composer require wp-plugin/multilify
+```
 
-1. **Performance** - Optimized database queries, caching, and minimal overhead
-2. **Simplicity** - Clean codebase, easy to understand and extend
-3. **Freedom** - 100% free and open source, no premium upsells
+**Documentation:** https://multilify.com/en/docs
+
+## What It Does
+
+- A Translations box on every post and page, with a title, slug and content for each language, and an excerpt where the post type has one, in the block editor and the classic editor
+- A language switcher as a block, the shortcode `[multilify_switcher]` or the template tag `multilify_switcher()`
+- hreflang tags with `x-default` for the languages an entry has text in, a sitemap for each added language, and a `lang` attribute and `Content-Language` header that follow the address
+- Category, tag, author and date archives and feeds under each language prefix, with translatable names and descriptions for terms, and a site title and tagline for each language
+- A Languages column in the post lists, and a count of translated entries for each language on the settings screen
+- Translated text and addresses passed on to Yoast SEO, Rank Math, SEOPress, All in One SEO, Slim SEO and The SEO Framework
+- A redirect at the site root to the visitor's browser language, on by default once there are two languages. A checkbox on the Languages screen turns it off
+- No requests to other servers from the plugin's code, no account and no paid version
+
+## What It Does Not Do
+
+- **Machine translation.** You write each translation, or [your own AI agent does](https://multilify.com/en/agents).
+- **Keeping translations up to date.** Each one is its own copy of the content, layout included. When the original changes, you change the translations, and the plugin does not point out the difference.
+- **Drafts per language.** On a published post, a translation is public as soon as you save.
+- **Typed menu labels, custom links in a menu, widgets, theme strings, custom fields, image alt text and term slugs.** Menu items that point to a post, page or term do follow the language.
+- **Page builders that keep their own data**, such as Elementor. Multilify translates what passes through `the_content`.
+- **WooCommerce attributes and variation options.** Product names, slugs and long descriptions work once `product` is added through `multilify_post_types`.
+- **Regional codes and domains.** A language code is two to five lowercase letters, so `pt-br` does not fit, and every language is a prefix on the same domain.
+- **Import and export.** Deleting the plugin deletes the translations. Deactivating it keeps them.
+- **REST.** `/wp-json/` answers in the default language, and translations are not in its responses.
 
 ## How It Works
 
-A translation is not a second post. Each post carries all of its translations in post meta, keyed by language code, so there is no duplicated content and no separate query to serve a translated page. Per-language rewrite rules resolve `/{lang}/{slug}/` back to the original post, and the default language keeps WordPress' own prefix-free URLs so every post has a single canonical address.
+A translation is not a second post. Its title, slug, content and excerpt are post meta on the original post, under keys such as `_multilang_title_de`, and `post_content` is never changed. Rewrite rules send `/de/{slug}/` back to that post, and the default language keeps WordPress's own addresses without a prefix.
+
+Under a prefix, a post or custom post type has its slug alone: `/blog/hello/` becomes `/de/hallo/`. A nested page keeps its parents. Two entries of different types that share a slug would share that address, so give at least one of them a translated slug.
 
 ## Filters
 
-| Filter | Purpose |
+| Filter | What it changes |
 | --- | --- |
-| `multilify_post_types` | Post types that get translation panels |
-| `multilify_translated_title` | Filter a translated title before output |
-| `multilify_translated_content` | Filter translated content before output |
-| `multilify_enable_browser_detection` | Turn browser language detection off |
-| `multilify_flag_choices` | Extend the flag picker |
-| `multilify_locale` | Choose the WordPress locale a language switches to; defaults to the installed one for its code |
-| `multilify_is_crawler` | Decide which user agents browser language detection leaves alone |
+| `multilify_post_types` | Post types that get the Translations box. Default: `post` and `page` |
+| `multilify_translated_title` | A translated title before it is shown |
+| `multilify_translated_content` | Translated content before it is shown |
+| `multilify_locale` | The WordPress locale a language switches to. Default: the installed one that matches its code |
+| `multilify_is_rtl` | Whether a language is written from right to left |
+| `multilify_archive_path` | The path of an archive after the language prefix |
+| `multilify_enable_browser_detection` | Whether the site root redirects by browser language. Default: the setting on the Languages screen |
+| `multilify_is_crawler` | Which user agents that redirect leaves alone |
+| `multilify_flag_choices` | The flags offered in the picker |
 
-## Technical Highlights
+For example, to translate WooCommerce products:
 
-- **Performance** - Database indexing, object caching support, optimized queries
-- **Security** - XSS/CSRF protection, SQL injection prevention, capability checks
-- **Standards Compliant** - Follows WordPress Coding Standards and Plugin Review Guidelines
+```php
+add_filter( 'multilify_post_types', function ( $types ) {
+	$types[] = 'product';
+
+	return $types;
+} );
+```
 
 ## Contributing
 
-We welcome contributions from the community! Whether it's bug reports, feature requests, or code contributions, please see our [Contributing Guidelines](CONTRIBUTING.md) for details on how to get started.
+Bug reports and ideas go to [Issues](https://github.com/kadirermantr/multilify/issues). For code, start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Sponsors
 
@@ -68,13 +89,3 @@ Sponsors at $25 a month and above are listed here.
 <!-- sponsors -->
 <!-- No sponsors yet. -->
 <!-- /sponsors -->
-
-## Bug Reports & Feature Requests
-
-Found a bug or have a feature idea? Please [open an issue](https://github.com/kadirermantr/multilify/issues) on GitHub.
-
-## Acknowledgments
-
-- Thanks to the WordPress community
-- Inspired by Polylang and WPML
-- Built with ❤️ for the open source community
