@@ -15,12 +15,15 @@ require __DIR__ . '/bootstrap.php';
 $mlf_address = parse_url( $argv[2] );
 $mlf_path    = isset( $mlf_address['path'] ) ? $mlf_address['path'] : '/';
 $mlf_query   = isset( $mlf_address['query'] ) ? $mlf_address['query'] : '';
-$mlf_port    = isset( $mlf_address['port'] ) ? $mlf_address['port'] : 80;
+// The scheme sets the default port, and is_ssl() reads HTTPS before the port.
+$mlf_https   = isset( $mlf_address['scheme'] ) && 'https' === $mlf_address['scheme'];
+$mlf_default = $mlf_https ? 443 : 80;
+$mlf_port    = isset( $mlf_address['port'] ) ? $mlf_address['port'] : $mlf_default;
 
 $_SERVER['REQUEST_METHOD']  = 'GET';
 $_SERVER['REQUEST_URI']     = $mlf_path . ( '' !== $mlf_query ? '?' . $mlf_query : '' );
 $_SERVER['QUERY_STRING']    = $mlf_query;
-$_SERVER['HTTP_HOST']       = $mlf_address['host'] . ( 80 === $mlf_port ? '' : ':' . $mlf_port );
+$_SERVER['HTTP_HOST']       = $mlf_address['host'] . ( $mlf_default === $mlf_port ? '' : ':' . $mlf_port );
 $_SERVER['SERVER_NAME']     = $mlf_address['host'];
 $_SERVER['SERVER_PORT']     = (string) $mlf_port;
 $_SERVER['SERVER_PROTOCOL'] = 'HTTP/1.1';
@@ -28,6 +31,10 @@ $_SERVER['REMOTE_ADDR']     = '127.0.0.1';
 $_SERVER['HTTP_USER_AGENT'] = 'Mozilla/5.0';
 $_SERVER['SCRIPT_NAME']     = '/index.php';
 $_SERVER['PHP_SELF']        = '/index.php';
+
+if ( $mlf_https ) {
+	$_SERVER['HTTPS'] = 'on';
+}
 
 // A web server sets PATH_INFO for /index.php/entry/, and WordPress matches its
 // rules against it. Without it every such address looks like a 404.

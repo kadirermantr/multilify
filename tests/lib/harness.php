@@ -33,7 +33,7 @@ $GLOBALS['mlf_failed'] = 0;
  * @param string $script   File in tests/lib/.
  * @param string $argument Its argument after the WordPress path.
  * @return array
- * @throws RuntimeException When the process ends without a result.
+ * @throws RuntimeException When the process fails, or ends without a result.
  */
 function mlf_test_child( $script, $argument ) {
 	$pipes   = array();
@@ -41,7 +41,13 @@ function mlf_test_child( $script, $argument ) {
 	$output  = stream_get_contents( $pipes[1] );
 
 	fclose( $pipes[1] );
-	proc_close( $process );
+	$status = proc_close( $process );
+
+	// A fatal error in a later shutdown callback ends the process after the
+	// result is printed, so a result alone does not say the request went well.
+	if ( 0 !== $status ) {
+		throw new RuntimeException( $script . ' ' . $argument . ' ended with status ' . $status . ': ' . substr( $output, 0, 500 ) );
+	}
 
 	$at     = strrpos( $output, "\nMLF " );
 	$result = false === $at ? null : json_decode( strtok( substr( $output, $at + 5 ), "\n" ), true );
