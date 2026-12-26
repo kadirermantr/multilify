@@ -1,0 +1,378 @@
+<?php
+/**
+ * Checks the three fixes of 1.10.2 against a throwaway WordPress.
+ *
+ * Usage: php tests/fixes-1-10-2.php <path-to-wordpress>
+ *
+ * Every step that depends on a fresh request runs in a process of its own: the
+ * script calls itself with a step name and reads one line of JSON back.
+ *
+ * @package Multilify
+ */
+
+// phpcs:disable WordPress, PluginCheck, Squiz, Generic -- A command line test, never part of the plugin zip.
+
+if ( 'cli' !== PHP_SAPI ) {
+	exit( 1 );
+}
+
+$wp_path = isset( $argv[1] ) ? rtrim( $argv[1], '/' ) : '';
+
+if ( '' === $wp_path || ! file_exists( $wp_path . '/wp-content/.multilify-test-install' ) ) {
+	fwrite( STDERR, "Refusing to run: no wp-content/.multilify-test-install marker. This test changes options and content.\n" );
+	exit( 2 );
+}
+
+$step = isset( $argv[2] ) ? $argv[2] : '';
+$args = isset( $argv[3] ) ? json_decode( base64_decode( $argv[3] ), true ) : array();
+
+if ( '' !== $step ) {
+	$_SERVER['HTTP_HOST']      = '127.0.0.1:8765';
+	$_SERVER['REQUEST_METHOD'] = 'GET';
+	$_SERVER['QUERY_STRING']   = '';
+	$_SERVER['PHP_SELF']       = '/index.php';
+	$_SERVER['REQUEST_URI']    = isset( $args['uri'] ) ? $args['uri'] : '/';
+
+	if ( isset( $args['places'] ) ) {
+		// WordPress turns hooks set before it loads into real ones.
+		$GLOBALS['wp_filter'] = array(
+			'init' => array(
+				10 => array(
+					array(
+						'accepted_args' => 0,
+						'function'      => function () use ( $args ) {
+							add_rewrite_endpoint( 'orders', $args['places'] );
+						},
+					),
+				),
+			),
+		);
+	}
+
+	require $wp_path . '/wp-load.php';
+
+	echo "\n" . json_encode( call_user_func( 'step_' . $step, $args ) ) . "\n";
+	exit( 0 );
+}
+
+/**
+ * Whether a flush of the rewrite rules is waiting.
+ *
+ * @return bool
+ */
+function flush_waiting() {
+	return (bool) get_option( 'multilify_flush_rewrite_rules' );
+}
+
+/**
+ * Create the page and the author the steps work on.
+ *
+ * @return array State to put back and the IDs created.
+ */
+function step_setup() {
+	$page = wp_insert_post(
+		array(
+			'post_type'   => 'page',
+			'post_status' => 'publish',
+			'post_title'  => 'Fixes page',
+			'post_name'   => 'fixes-page',
+		)
+	);
+	update_post_meta( $page, '_multilang_slug_tr', 'duzeltme-sayfasi' );
+
+	$author = wp_insert_user(
+		array(
+			'user_login' => 'fixes_author_' . wp_rand(),
+			'user_pass'  => wp_generate_password(),
+			'role'       => 'author',
+		)
+	);
+
+	return array(
+		'languages' => get_option( 'multilify_languages' ),
+		'default'   => get_option( 'multilify_default_language' ),
+		'page'      => $page,
+		'author'    => $author,
+		'admin'     => (int) get_users( array( 'role' => 'administrator', 'number' => 1, 'fields' => 'ID' ) )[0],
+	);
+}
+
+/**
+ * Put the site back as it was.
+ *
+ * @param array $args State from step_setup().
+ * @return bool
+ */
+function step_restore( $args ) {
+	require_once ABSPATH . 'wp-admin/includes/user.php';
+
+	update_option( 'multilify_default_language', $args['default'] );
+	update_option( 'multilify_languages', $args['languages'] );
+	wp_delete_post( $args['page'], true );
+	wp_delete_user( $args['author'] );
+	// Also drops the rules of the endpoint, which this process never registered.
+	Multilify::get_instance()->request_rewrite_flush();
+
+	return true;
+}
+
+/**
+ * Add Italian the way a script does.
+ *
+ * @param array $args State from step_setup().
+ * @return array
+ */
+function step_add( $args ) {
+	$before      = flush_waiting();
+	$languages   = $args['languages'];
+	$languages[] = array(
+		'code' => 'it',
+		'name' => 'Italiano',
+		'flag' => '',
+	);
+	update_option( 'multilify_languages', $languages );
+
+	return array( $before, flush_waiting() );
+}
+
+/**
+ * An ordinary front-end request.
+ *
+ * @return bool Whether a flush is still waiting after it.
+ */
+function step_request() {
+	return flush_waiting();
+}
+
+/**
+ * Count the stored rules of the Italian addresses.
+ *
+ * @return int
+ */
+function step_rules() {
+	return count( preg_grep( '#^\^?it/#', array_keys( (array) get_option( 'rewrite_rules' ) ) ) );
+}
+
+/**
+ * Change the list in ways that do and do not concern the rules.
+ *
+ * @return array Whether each change asked for a flush, and the PHP notices raised.
+ */
+function step_changes() {
+	$languages = get_option( 'multilify_languages' );
+	$notices   = array();
+	$asked     = array();
+	$renamed   = $languages;
+
+	$renamed[0]['name'] = 'Renamed';
+	$renamed[0]['flag'] = 'x';
+
+	set_error_handler(
+		function ( $level, $message ) use ( &$notices ) {
+			$notices[] = $message;
+			return true;
+		}
+	);
+
+	$write = function ( $value ) {
+		update_option( 'multilify_flush_rewrite_rules', 0 );
+		update_option( 'multilify_languages', $value );
+		return flush_waiting();
+	};
+
+	$asked['rename']  = $write( $renamed );
+	$asked['reorder'] = $write( array_reverse( $renamed ) );
+	$asked['string']  = $write( 'broken' );
+	$asked['scalars'] = $write( array( 'en', 5, null ) );
+	$asked['no code'] = $write( array( array( 'name' => 'x' ) ) );
+
+	delete_option( 'multilify_languages' );
+	$asked['new option'] = $write( $languages );
+
+	delete_option( 'multilify_languages' );
+	update_option( 'multilify_flush_rewrite_rules', 0 );
+	Multilify::get_instance()->get_languages();
+	$asked['starter language'] = flush_waiting();
+
+	$write( $languages );
+	// The list ends as it began, so nothing is left to flush.
+	update_option( 'multilify_flush_rewrite_rules', 0 );
+	restore_error_handler();
+
+	return array(
+		'asked'   => $asked,
+		'notices' => $notices,
+	);
+}
+
+/**
+ * Route one address with the endpoint registered.
+ *
+ * @return array CPU seconds of parse_request, the entry found, the endpoint's value and whether it is a 404.
+ */
+function step_route() {
+	global $wp, $wp_rewrite;
+
+	$wp_rewrite->flush_rules( false );
+
+	// CPU time, because a busy machine says nothing about the code.
+	$start = getrusage();
+	$wp->parse_request();
+	$end = getrusage();
+
+	$wp->query_posts();
+	$wp->handle_404();
+
+	return array(
+		'cpu'    => $end['ru_utime.tv_sec'] - $start['ru_utime.tv_sec'] + ( $end['ru_utime.tv_usec'] - $start['ru_utime.tv_usec'] ) / 1e6,
+		'id'     => is_404() ? 0 : get_queried_object_id(),
+		'orders' => isset( $wp->query_vars['orders'] ) ? $wp->query_vars['orders'] : null,
+		'404'    => is_404(),
+	);
+}
+
+/**
+ * Save the same block as an entry's content and as its translation.
+ *
+ * @param array $args User to save as.
+ * @return array What was sent and what was stored.
+ */
+function step_save( $args ) {
+	wp_set_current_user( $args['user'] );
+
+	$content = '<!-- wp:paragraph {"className":"kept","style":{"css":"position:fixed"}} -->' . "\n" .
+		'<p class="kept">C:\temp "quoted"</p>' . "\n" . '<!-- /wp:paragraph -->';
+	$post    = wp_insert_post(
+		array(
+			'post_title'  => 'Fixes save',
+			'post_status' => 'draft',
+			'post_author' => $args['user'],
+		)
+	);
+
+	$_POST = array(
+		'post_ID'              => $post,
+		'multilify_nonce_tr'   => wp_create_nonce( 'multilify_save_tr' ),
+		'multilang_content_tr' => wp_slash( $content ),
+	);
+	wp_update_post(
+		array(
+			'ID'           => $post,
+			'post_content' => wp_slash( $content ),
+		)
+	);
+
+	$result = array(
+		'sent'        => $content,
+		'post'        => get_post( $post )->post_content,
+		'translation' => get_post_meta( $post, '_multilang_content_tr', true ),
+		'core strips' => function_exists( 'wp_strip_custom_css_from_blocks' ),
+	);
+	wp_delete_post( $post, true );
+
+	return $result;
+}
+
+/**
+ * Run a step in a process of its own.
+ *
+ * @param string $step Step name.
+ * @param array  $args Arguments of the step.
+ * @return mixed What the step returned.
+ */
+function run( $step, $args = array() ) {
+	global $wp_path;
+
+	$command = array( PHP_BINARY, __FILE__, $wp_path, $step, base64_encode( json_encode( $args ) ) );
+	$lines   = array();
+	exec( implode( ' ', array_map( 'escapeshellarg', $command ) ), $lines, $status );
+
+	if ( 0 !== $status || ! $lines ) {
+		check( 'step ' . $step . ' runs', false, implode( "\n", $lines ) );
+		return null;
+	}
+
+	return json_decode( end( $lines ), true );
+}
+
+/**
+ * Print one assertion.
+ *
+ * @param string $what   What is asserted.
+ * @param bool   $passed Whether it holds.
+ * @param mixed  $got    Value to show.
+ */
+function check( $what, $passed, $got ) {
+	global $failed;
+
+	$failed = $failed || ! $passed;
+	echo $passed ? 'ok ' . $what . "\n" : 'FAIL ' . $what . ': ' . substr( json_encode( $got ), 0, 300 ) . "\n";
+}
+
+$failed = false;
+$state  = run( 'setup' );
+
+if ( ! $state ) {
+	exit( 1 );
+}
+
+register_shutdown_function(
+	function () use ( $state ) {
+		run( 'restore', $state );
+		// The request that rebuilds the rules of the original list.
+		run( 'request' );
+	}
+);
+
+// 1. A language list written outside the settings screen.
+$got = run( 'add', $state );
+check( 'a language added with update_option() asks for a flush', array( false, true ) === $got, $got );
+$got = run( 'request' );
+check( 'the next request flushes once', false === $got, $got );
+$got = run( 'rules' );
+check( 'the stored rules hold the new language', $got > 0, $got );
+
+$got = run( 'changes' );
+foreach ( array(
+	'rename'           => false,
+	'reorder'          => true,
+	'string'           => true,
+	'scalars'          => false,
+	'no code'          => false,
+	'new option'       => true,
+	'starter language' => true,
+) as $change => $expected ) {
+	check( 'language list, ' . $change . ': ' . ( $expected ? 'flush' : 'no flush' ), $expected === $got['asked'][ $change ], $got['asked'][ $change ] );
+}
+check( 'a malformed list raises no notice', array() === $got['notices'], $got['notices'] );
+
+// 2. A long path. 4096 is EP_PAGES, 64 is EP_ROOT: WordPress is not loaded here.
+$long = str_repeat( 'orders/', 1150 );
+foreach ( array( '/tr/', '/' ) as $prefix ) {
+	$got = run( 'route', array( 'uri' => $prefix . $long, 'places' => 4096 ) );
+	check( sprintf( '%sorders/ x 1150, pages endpoint: %.3f s of CPU, under 1', $prefix, $got['cpu'] ), $got['cpu'] < 1.0, $got['cpu'] );
+	check( $prefix . 'orders/ x 1150, pages endpoint: 404', true === $got['404'], $got );
+}
+$got = run( 'route', array( 'uri' => '/tr/' . $long, 'places' => 4096 | 64 ) );
+check( sprintf( '/tr/orders/ x 1150, root and pages endpoint: %.3f s of CPU, under 1', $got['cpu'] ), $got['cpu'] < 1.0, $got['cpu'] );
+check( '/tr/orders/ x 1150, root and pages endpoint: the rest is the value', rtrim( substr( $long, 7 ), '/' ) === $got['orders'], $got );
+
+$deep = rtrim( str_repeat( 'a/', 30 ), '/' );
+foreach ( array(
+	'/tr/duzeltme-sayfasi/orders/'                => '',
+	'/fixes-page/orders/'                         => '',
+	'/tr/duzeltme-sayfasi/orders/' . $deep . '/' => $deep,
+	'/fixes-page/orders/' . $deep . '/'          => $deep,
+) as $uri => $value ) {
+	$got = run( 'route', array( 'uri' => $uri, 'places' => 4096 | 64 ) );
+	check( $uri . ' is the page with its endpoint', $state['page'] === $got['id'] && $value === $got['orders'], $got );
+}
+
+// 3. Custom CSS in a translated block.
+$got = run( 'save', array( 'user' => $state['author'] ) );
+check( 'an author\'s translation is stored as the same author\'s post', '' !== $got['post'] && $got['post'] === $got['translation'], $got );
+check( 'and without the custom CSS', ! $got['core strips'] || false === strpos( $got['translation'], 'position:fixed' ), $got['translation'] );
+$got = run( 'save', array( 'user' => $state['admin'] ) );
+check( 'an administrator\'s translation is stored as typed', $got['sent'] === $got['translation'], $got );
+
+exit( $failed ? 1 : 0 );

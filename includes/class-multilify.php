@@ -20,6 +20,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Multilify {
 
 	/**
+	 * Most segments an entry's own path can have: the entry under twenty ancestors.
+	 *
+	 * The plugin prints no deeper path (build_translated_path_for()), so a
+	 * longer one is never looked up as an entry.
+	 *
+	 * @var int
+	 */
+	private const MAX_PATH_SEGMENTS = 21;
+
+	/**
 	 * Singleton instance.
 	 *
 	 * @var Multilify|null
@@ -114,6 +124,10 @@ class Multilify {
 		// when a default is stored for the first time.
 		add_action( 'add_option_multilify_default_language', array( $this, 'request_rewrite_flush' ) );
 		add_action( 'update_option_multilify_default_language', array( $this, 'request_rewrite_flush' ) );
+		// And with the list itself. The settings screen asks for a flush, but a
+		// language added with update_option() or WP-CLI answered 404 without one.
+		add_action( 'add_option_multilify_languages', array( $this, 'flush_for_changed_language_codes' ), 10, 2 );
+		add_action( 'update_option_multilify_languages', array( $this, 'flush_for_changed_language_codes' ), 10, 2 );
 		add_action( 'init', array( $this, 'register_sitemap_provider' ) );
 		// Schema work waits for an administrator: admin_init also fires for an
 		// anonymous admin-ajax.php request, and an ALTER TABLE has no place there.
@@ -1345,6 +1359,13 @@ class Multilify {
 	 * @return string The value to store.
 	 */
 	private function filter_translation_value( $field, $value ) {
+		// Since WordPress 7.0 a block's custom CSS is dropped from post_content for
+		// a user without edit_css, ahead of the markup filter, which keeps it.
+		// Core's function takes slashed text and returns it slashed.
+		if ( 'content' === $field && function_exists( 'wp_strip_custom_css_from_blocks' ) && ! current_user_can( 'edit_css' ) ) {
+			$value = wp_unslash( wp_strip_custom_css_from_blocks( wp_slash( $value ) ) );
+		}
+
 		if ( current_user_can( 'unfiltered_html' ) ) {
 			return $value;
 		}
@@ -2527,7 +2548,7 @@ class Multilify {
 		// ran a thousand queries. The plugin never prints a path deeper than an
 		// entry under twenty ancestors (build_translated_path_for()), so a
 		// longer one is not a translated path.
-		if ( '' === $slug || count( $segments ) > 21 ) {
+		if ( '' === $slug || count( $segments ) > self::MAX_PATH_SEGMENTS ) {
 			return $resolved;
 		}
 
@@ -2608,7 +2629,7 @@ class Multilify {
 		// Deeper than resolve_translated_path() looks up, so not an entry the
 		// plugin prints; this also keeps a thousand-segment request from
 		// reaching get_page_by_path() once per hierarchical type.
-		if ( '' === $path || substr_count( $path, '/' ) > 20 ) {
+		if ( '' === $path || substr_count( $path, '/' ) >= self::MAX_PATH_SEGMENTS ) {
 			return '';
 		}
 
@@ -2795,14 +2816,20 @@ class Multilify {
 			return null;
 		}
 
-		if ( '' !== $this->request_path_post_type( $lang, implode( '/', $segments ) ) ) {
+		// Every endpoint name in the path costs a lookup of all that comes before
+		// it, so /tr/orders/orders/... a thousand segments long took seconds. No
+		// entry is deeper than the limit, so an endpoint further along belongs to
+		// none. The value after an endpoint is not capped: it can hold slashes.
+		$reachable = array_slice( $segments, 0, self::MAX_PATH_SEGMENTS + 1 );
+
+		if ( count( $segments ) <= self::MAX_PATH_SEGMENTS && '' !== $this->request_path_post_type( $lang, implode( '/', $segments ) ) ) {
 			return null;
 		}
 
 		// /tr/search/orders/ is a search, not an endpoint of an entry.
 		$core_route = $this->is_core_route_segment( $segments[0] );
 
-		foreach ( $segments as $index => $segment ) {
+		foreach ( $reachable as $index => $segment ) {
 			if ( $index > 0 && $core_route ) {
 				return null;
 			}
@@ -3131,6 +3158,25 @@ class Multilify {
 	 */
 	public function request_rewrite_flush() {
 		update_option( 'multilify_flush_rewrite_rules', 1, true );
+	}
+
+	/**
+	 * Ask for new rewrite rules when a stored language list has other codes.
+	 *
+	 * The rules are built from the codes, in their order, so a new name or flag
+	 * leaves them as they are. The list can come from any script, so a value
+	 * that is not a list of languages counts as one without codes.
+	 *
+	 * @param mixed $old_value List before the change. The option's name when the option is new, which holds no codes.
+	 * @param mixed $value     List after the change.
+	 */
+	public function flush_for_changed_language_codes( $old_value, $value ) {
+		$old_codes = is_array( $old_value ) ? array_column( $old_value, 'code' ) : array();
+		$new_codes = is_array( $value ) ? array_column( $value, 'code' ) : array();
+
+		if ( $old_codes !== $new_codes ) {
+			$this->request_rewrite_flush();
+		}
 	}
 
 	/**
