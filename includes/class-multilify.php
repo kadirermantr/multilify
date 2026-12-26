@@ -325,6 +325,15 @@ class Multilify {
 
 		if ( empty( $languages ) ) {
 			$languages = array( $this->starter_language() );
+
+			// Neither stored is a new site. It starts with the redirect off, or
+			// the first language added would send visitors to a home nobody has
+			// translated yet. An older site keeps what it has, stored or not.
+			// Written first, so a request cut off below leaves it in place.
+			if ( false === get_option( 'multilify_default_language' ) ) {
+				add_option( 'multilify_browser_redirect', '0' );
+			}
+
 			// The default first: a request cut off in between leaves one the next
 			// request starts from, where a list alone was read as English.
 			update_option( 'multilify_default_language', $languages[0]['code'] );
@@ -539,8 +548,59 @@ class Multilify {
 		$progress         = $this->get_translation_progress( $languages );
 		$flag_choices     = $this->get_flag_choices();
 		$catalog          = $this->get_language_catalog();
+		$added            = $this->language_in_query( 'multilify_added' );
+		$translate_url    = $added ? $this->translate_entry_url( $added['code'] ) : '';
 
 		include MULTILIFY_INCLUDES_DIR . 'views/admin-page.php';
+	}
+
+	/**
+	 * Read a configured language off a query argument of an admin screen.
+	 *
+	 * @param string $name Query argument holding the code.
+	 * @return array|null Language record, null for a missing or unknown code.
+	 */
+	private function language_in_query( $name ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, it only picks what the screen shows.
+		$code = isset( $_GET[ $name ] ) && is_string( $_GET[ $name ] ) ? sanitize_key( wp_unslash( $_GET[ $name ] ) ) : '';
+
+		foreach ( $this->get_languages() as $language ) {
+			if ( $language['code'] === $code ) {
+				return $language;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Address of the editor where translating into a new language can start.
+	 *
+	 * The static front page, which is what a visitor of the language sees
+	 * first, else the newest published entry of a translated type.
+	 *
+	 * @param string $lang_code Language the translations box opens on.
+	 * @return string Unescaped address, empty when there is no entry to translate.
+	 */
+	private function translate_entry_url( $lang_code ) {
+		$post_types = $this->get_translatable_post_types();
+		$entry      = $this->front_page_id();
+
+		if ( ! $entry || ! in_array( get_post_type( $entry ), $post_types, true ) ) {
+			$newest = $post_types ? get_posts(
+				array(
+					'post_type'   => $post_types,
+					'post_status' => 'publish',
+					'numberposts' => 1,
+					'fields'      => 'ids',
+				)
+			) : array();
+			$entry  = $newest ? $newest[0] : 0;
+		}
+
+		$url = $entry ? (string) get_edit_post_link( $entry, 'raw' ) : '';
+
+		return '' !== $url ? add_query_arg( 'multilify_tab', $lang_code, $url ) : '';
 	}
 
 	/**
@@ -643,6 +703,7 @@ class Multilify {
 		check_admin_referer( 'multilify_action' );
 
 		$action = sanitize_text_field( wp_unslash( $_POST['multilify_action'] ) );
+		$added  = '';
 		// A form that lacks its fields changes nothing and reports no error.
 		$result = true;
 
@@ -671,6 +732,10 @@ class Multilify {
 				$result = 'add_language' === $action
 					? $this->add_language( array_merge( array( 'code' => $code ), $fields ) )
 					: $this->update_language( $code, $fields );
+
+				if ( 'add_language' === $action && true === $result ) {
+					$added = sanitize_key( $code );
+				}
 				break;
 
 			case 'delete_language':
@@ -691,6 +756,10 @@ class Multilify {
 				// An unticked checkbox is not posted at all, so its absence means off.
 				$result = $this->set_browser_redirect( isset( $_POST['browser_redirect'] ) );
 				break;
+
+			case 'save_keep_data':
+				$result = $this->set_keep_data( isset( $_POST['keep_data'] ) );
+				break;
 		}
 		// phpcs:enable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 
@@ -704,6 +773,8 @@ class Multilify {
 
 		if ( is_wp_error( $result ) ) {
 			$redirect = add_query_arg( 'multilify_error', $result->get_error_code(), $redirect );
+		} elseif ( '' !== $added ) {
+			$redirect = add_query_arg( 'multilify_added', $added, $redirect );
 		} elseif ( $result ) {
 			$redirect = add_query_arg( 'multilify_updated', '1', $redirect );
 		}
@@ -939,6 +1010,28 @@ class Multilify {
 		}
 
 		$this->forget_cached();
+
+		return $changed;
+	}
+
+	/**
+	 * Keep the languages and translations when the plugin is deleted, or let them go with it.
+	 *
+	 * The caller checks who may do this. Read by uninstall.php alone.
+	 *
+	 * @since 1.11.0
+	 *
+	 * @param bool $on Whether deleting the plugin leaves its data in the database.
+	 * @return bool True when the setting changed, false otherwise.
+	 */
+	public function set_keep_data( $on ) {
+		$keep    = $on ? '1' : '0';
+		$changed = ( get_option( 'multilify_keep_data', '0' ) !== $keep );
+
+		if ( $changed ) {
+			// Not autoloaded: no page of the site reads it.
+			update_option( 'multilify_keep_data', $keep, false );
+		}
 
 		return $changed;
 	}
@@ -1383,6 +1476,7 @@ class Multilify {
 		$languages = $this->get_languages();
 		$default   = $this->get_default_language();
 		$active    = $default;
+		$asked     = $this->language_in_query( 'multilify_tab' );
 
 		// Open on the first language a translator works in, not the original.
 		foreach ( $languages as $language ) {
@@ -1390,6 +1484,11 @@ class Multilify {
 				$active = $language['code'];
 				break;
 			}
+		}
+
+		// Unless the link here named one, as the notice after adding a language does.
+		if ( $asked ) {
+			$active = $asked['code'];
 		}
 
 		include MULTILIFY_INCLUDES_DIR . 'views/translations-box.php';
@@ -1409,6 +1508,10 @@ class Multilify {
 		$title   = get_post_meta( $post->ID, '_multilang_title_' . $lang_code, true );
 		$content = get_post_meta( $post->ID, '_multilang_content_' . $lang_code, true );
 		$slug    = get_post_meta( $post->ID, '_multilang_slug_' . $lang_code, true );
+
+		// An entry without a name yet has no address, and plain permalinks have
+		// no place for a language's: the one built for them answers 404.
+		$address = '' !== $this->entry_slug( $post, $lang_code ) && '' !== (string) get_option( 'permalink_structure' ) ? $this->get_language_url( $lang_code, $post->ID ) : '';
 
 		wp_nonce_field( 'multilify_save_' . $lang_code, 'multilify_nonce_' . $lang_code );
 
@@ -4641,7 +4744,8 @@ class Multilify {
 		 * Filter whether browser language detection may redirect this request.
 		 *
 		 * @param bool $enabled Whether detection is active. Default: the setting on
-		 *                      the Languages screen, which is on unless turned off.
+		 *                      the Languages screen, which a new site starts with off
+		 *                      and a site from before 1.11.0 with on.
 		 */
 		if ( ! apply_filters( 'multilify_enable_browser_detection', '0' !== get_option( 'multilify_browser_redirect', '1' ) ) || ! $this->is_redirectable_request() ) {
 			return;

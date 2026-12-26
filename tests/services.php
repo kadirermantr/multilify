@@ -579,12 +579,12 @@ foreach ( $messages as $key => $message ) {
 }
 check( 'every key has a sentence of its own', count( $messages ) === count( array_unique( $messages ) ), $messages );
 
-// 2. The settings form keeps its three redirects.
+// 2. The settings form keeps its redirects.
 $form = array( 'lang_code' => 'fr', 'lang_name' => "L'autre", 'lang_flag' => 'FR' );
 $tr   = array( 'lang_code' => 'tr', 'lang_name' => 'Turkce', 'lang_flag' => 'TR' );
 
 foreach ( array(
-	'add'                             => array( 'add_language', $form, 'updated' ),
+	'add'                             => array( 'add_language', $form, 'added' ),
 	'add without fields'              => array( 'add_language', array(), 'updated' ),
 	'add a code in use'               => array( 'add_language', array_merge( $form, array( 'lang_code' => 'tr' ) ), 'duplicate_code' ),
 	'add with a list for a code'      => array( 'add_language', array_merge( $form, array( 'lang_code' => array( 'fr' ) ) ), 'invalid_code' ),
@@ -604,7 +604,7 @@ foreach ( array(
 	'an unknown action'               => array( 'nothing', array(), 'updated' ),
 ) as $name => $case ) {
 	$got    = run( 'form', array( 'user' => $admin, 'fields' => array( 'multilify_action' => $case[0] ) + $case[1] ) );
-	$query  = array( '' => '', 'updated' => '&multilify_updated=1' );
+	$query  = array( '' => '', 'updated' => '&multilify_updated=1', 'added' => '&multilify_added=fr' );
 	$expect = '/wp-admin/admin.php?page=multilify' . ( isset( $query[ $case[2] ] ) ? $query[ $case[2] ] : '&multilify_error=' . $case[2] );
 
 	check( 'form, ' . $name . ': ' . ( $case[2] ? $case[2] : 'no argument' ), substr( $got['redirect'], -strlen( $expect ) ) === $expect, $got );

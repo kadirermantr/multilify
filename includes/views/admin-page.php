@@ -10,6 +10,8 @@
  * @var array  $progress         Translated entry count per language code.
  * @var array  $flag_choices     Flags offered by the picker, keyed by language code.
  * @var array  $catalog          Languages offered when adding one.
+ * @var array  $added            Language that was just added, or null.
+ * @var string $translate_url    Editor to start translating it in, or empty.
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -89,6 +91,17 @@ $multilify_nonce = '<input type="hidden" name="_wpnonce" value="' . esc_attr( wp
 												<span class="mfy-badge"><?php esc_html_e( 'Default', 'multilify' ); ?></span>
 											<?php endif; ?>
 										</span>
+										<?php if ( ! $multilify_is_default && '' === $this->installed_locale_for( $multilify_code ) ) : ?>
+											<p class="mfy-hint">
+												<?php
+												printf(
+													/* translators: %s: link to the settings screen, labeled Settings > General. */
+													esc_html__( 'The date, the comment form and the theme\'s own words stay in the site\'s language until WordPress has this language\'s files. To install them, choose it once as Site Language in %s.', 'multilify' ),
+													'<a href="' . esc_url( admin_url( 'options-general.php' ) ) . '">' . esc_html__( 'Settings > General', 'multilify' ) . '</a>'
+												);
+												?>
+											</p>
+										<?php endif; ?>
 									</td>
 									<td class="mfy-td-addr"><code class="mfy-chip"><?php echo esc_html( $multilify_is_default ? $multilify_host . '/' : '/' . $multilify_code . '/' ); ?></code></td>
 									<td class="mfy-td-cov">

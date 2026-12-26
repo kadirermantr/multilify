@@ -62,7 +62,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		<div>
 			<h3><?php esc_html_e( 'Search engines', 'multilify' ); ?></h3>
 			<p><?php esc_html_e( 'Multilify adds hreflang tags to each entry and to the homepage so search engines know which languages an entry exists in, and sets the page language so screen readers pronounce it correctly.', 'multilify' ); ?></p>
-			<p><?php esc_html_e( 'Visitors who open the homepage are sent to the language their browser asks for. Once someone picks a language from the switcher, that choice is remembered. Logged-in users and search engines are never redirected.', 'multilify' ); ?></p>
+			<p><?php esc_html_e( 'With the first visit setting on, visitors who open the homepage are sent to the language their browser asks for. Once someone picks a language from the switcher, that choice is remembered. Logged-in users and search engines are never redirected.', 'multilify' ); ?></p>
 		</div>
 	</div>
 </div>

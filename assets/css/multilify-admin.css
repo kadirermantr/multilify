@@ -390,6 +390,11 @@
 	font-style: normal;
 }
 
+/* An address is one long word, wider than a phone's box. */
+.multilify-meta-box .multilify-address {
+	overflow-wrap: anywhere;
+}
+
 /* ------------------------------------------------------------- responsive */
 
 @media ( max-width: 782px ) {
@@ -651,6 +656,10 @@
 .mfy-lang__flag:empty,
 .mfy-tr__flag:empty {
 	display: none;
+}
+
+.mfy-td-lang .mfy-hint {
+	margin-top: 6px;
 }
 
 .mfy-grid {
