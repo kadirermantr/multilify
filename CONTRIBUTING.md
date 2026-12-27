@@ -172,6 +172,7 @@ When adding new files, follow this structure:
 
 ```
 multilify/
+├── .wordpress-org/
 ├── assets/
 │   ├── css/
 │   └── js/
@@ -188,6 +189,8 @@ multilify/
 ├── readme.txt
 └── uninstall.php
 ```
+
+`.wordpress-org/` holds what the plugin's page in the WordPress.org directory shows: the banner, the icon, the four screenshots that `readme.txt` captions under `== Screenshots ==`, and the blueprint its Live Preview starts from. On a release they are copied to the `assets` folder of the plugin's SVN repository. `.github/social-preview.png` is the card GitHub shows when the repository is shared, uploaded by hand in the repository's settings. Neither folder ships in the plugin's zip, and `tests/` does not either (`.distignore`).
 
 ## Questions?
 

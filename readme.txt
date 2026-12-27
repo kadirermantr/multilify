@@ -153,10 +153,10 @@ In the [support forum](https://wordpress.org/support/plugin/multilify/). For a b
 
 == Screenshots ==
 
-1. The Languages screen: each language with its address and how many posts and pages are translated
-2. Adding a language: pick one from the list or search for it, and the code, name and flag fill in
-3. The Translations box in the post editor: a tab for each language, with its own title, slug and content
-4. The language switcher at the end of a post, shown here on the English original
+1. A translated post as visitors see it, here in German, with the language switcher under the text
+2. The Translations box in the post editor: a tab for each language, with its own title, slug and content, and a link to the translation's own address
+3. The Languages screen: each language with its address and how many posts and pages are translated
+4. Adding a language: pick one from the list or search for it, and the code, name and flag fill in
 
 == Changelog ==
 
