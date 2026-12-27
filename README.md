@@ -88,7 +88,7 @@ add_filter( 'multilify_post_types', function ( $types ) {
 | `multilify_get_current_language()` | The code of the language being served |
 | `multilify_get_translation( $post_id, $field, $lang )` | A stored title, content, excerpt or slug, or an empty string when there is none |
 | `multilify_get_language_url( $lang, $post_id )` | The address of an entry in a language. Without `$post_id`, the address of the page being served: the same entry or archive in that language, and the language's home for a page with no counterpart there, such as a search or the second page of the blog. Call that form from the `wp` action on |
-| `multilify_set_translation( $post_id, $lang, $fields )` | Stores a translation and returns what is stored now, or a `WP_Error`: the reason nothing was written, or `not_saved` with the fields WordPress did not store |
+| `multilify_set_translation( $post_id, $lang, $fields )` | Stores a translation and returns what is stored now, or a `WP_Error`: the reason nothing was written, or `not_saved` with the fields WordPress did not store. It makes no permission check: the caller checks who may edit the entry |
 
 ## WP-CLI
 
