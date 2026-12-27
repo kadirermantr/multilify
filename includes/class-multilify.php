@@ -5438,7 +5438,8 @@ class Multilify {
 		 * permalink, and its canonical address where it is translated, stay the
 		 * plugin's, and a request is still matched, and an old or untranslated
 		 * name redirected, by them, so an address returned here has to answer
-		 * by itself.
+		 * by itself. An archive's address in another language is not built
+		 * here: multilify_archive_path changes its path.
 		 *
 		 * @since 1.11.0
 		 *

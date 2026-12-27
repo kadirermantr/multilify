@@ -49,7 +49,7 @@ composer require wp-plugin/multilify
 
 ## How It Works
 
-A translation is not a second post. Its title, slug, content and excerpt are post meta on the original post, under keys such as `_multilang_title_de`, and `post_content` is never changed. Rewrite rules send `/de/{slug}/` back to that post, and the default language keeps WordPress's own addresses without a prefix.
+A translation is not a second post. Its title, slug, content and excerpt are post meta on the original post, under keys such as `_multilang_title_de`, and `post_content` is never changed. Rewrite rules send `/de/{slug}/` back to that post, and the default language keeps WordPress's own addresses without a prefix. Language addresses need a permalink structure other than Plain.
 
 Under a prefix, a post or custom post type has its slug alone: `/blog/hello/` becomes `/de/hallo/`. A nested page keeps its parents. Two entries of different types that share a slug would share that address, so give at least one of them a translated slug.
 
@@ -66,7 +66,7 @@ Under a prefix, a post or custom post type has its slug alone: `/blog/hello/` be
 | `multilify_enable_browser_detection` | Whether the site root redirects by browser language. Default: the setting on the Languages screen |
 | `multilify_is_crawler` | Which user agents that redirect leaves alone |
 | `multilify_flag_choices` | The flags offered in the picker |
-| `multilify_language_url` | The address of an entry, or of the home, in a language, wherever one language points to another: the language switcher, the alternates, the sitemaps, the redirect of a first visitor and the canonical address of a view without a translation. An entry's own permalink, and its canonical address where it is translated, stay the plugin's, and requests are still matched by them |
+| `multilify_language_url` | The address of an entry, or of the home, in a language, wherever one language points to another: the language switcher, the alternates, the sitemaps, the redirect of a first visitor and the canonical address of a view without a translation. An entry's own permalink, and its canonical address where it is translated, stay the plugin's, and requests are still matched by them. An archive's address in another language does not pass through it: `multilify_archive_path` changes its path |
 
 For example, to translate WooCommerce products:
 
