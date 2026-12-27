@@ -1853,6 +1853,15 @@ class Multilify {
 				$previous = $this->get_translation( $post_id, 'slug', $lang );
 				$value    = $this->prepare_translated_slug( $post_id, $lang, $fields[ $field ] );
 				$held     = $this->hold_old_translated_slug( $post_id, $lang, $previous, $value );
+
+				// Moved without the hold, the address it left would redirect
+				// nowhere and be anybody's, so the slug stays.
+				if ( false === $held ) {
+					$failed[]         = $field;
+					$stored[ $field ] = $previous;
+
+					continue;
+				}
 			} else {
 				// sanitize_text_field() is not used: it removed %50 from
 				// "%50 indirim", the way Turkish writes a percentage.
@@ -1942,7 +1951,7 @@ class Multilify {
 	 * @param string $lang     Language code.
 	 * @param string $previous Slug the translation has.
 	 * @param string $new_slug Slug it is about to get, empty when it gets none.
-	 * @return int Row that holds the address, 0 when none was added.
+	 * @return int|false Row that holds the address, 0 when there is none to hold, false when WordPress did not store it.
 	 */
 	private function hold_old_translated_slug( $post_id, $lang, $previous, $new_slug ) {
 		$old_key = '_multilang_old_slug_' . $lang;
@@ -1951,7 +1960,9 @@ class Multilify {
 			return 0;
 		}
 
-		return (int) add_post_meta( $post_id, $old_key, $previous );
+		$held = add_post_meta( $post_id, $old_key, $previous );
+
+		return false === $held ? false : (int) $held;
 	}
 
 	/**

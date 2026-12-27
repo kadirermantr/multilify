@@ -362,7 +362,7 @@ function step_translate( $args ) {
 
 	// A row WordPress does not write or remove, the way a database that takes no writes leaves it.
 	if ( isset( $args['refuse'] ) ) {
-		foreach ( array( 'update_post_metadata', 'delete_post_metadata' ) as $hook ) {
+		foreach ( array( 'add_post_metadata', 'update_post_metadata', 'delete_post_metadata' ) as $hook ) {
 			add_filter(
 				$hook,
 				function ( $check, $post_id, $key ) use ( $args ) {
@@ -831,6 +831,11 @@ list( $moved, $again ) = run( 'translate', array( 'user' => $admin, 'meanwhile' 
 check( 'an entry saved the moment a slug moves does not get the address it left', array( 'slug' => 'rihtim-2' ) === $moved['meanwhile'], $moved );
 check( 'which stays the old address of the entry that left it', array( 'slug' => 'iskele' ) === $moved['result'] && array( 'liman-yazisi', 'rihtim' ) === values( $moved['after'], '_multilang_old_slug_tr' ), $moved );
 check( 'and is that entry\'s own again when it moves back', array( 'slug' => 'rihtim' ) === $again['result'] && array( 'liman-yazisi', 'iskele' ) === values( $again['after'], '_multilang_old_slug_tr' ), $again );
+
+// An address that cannot be held is not left: moved anyway, it would redirect nowhere and another entry could take it.
+list( $stuck ) = run( 'translate', array( 'user' => $admin, 'refuse' => '_multilang_old_slug_tr', 'calls' => array( array( $entry, 'tr', array( 'slug' => 'mendirek' ) ) ) ) );
+check( 'a slug whose old address was not held: "not_saved", and the entry keeps the slug it had', 'not_saved' === $stuck['result'] && array( 'slug' ) === $stuck['data']['failed'] && array( 'slug' => 'rihtim' ) === $stuck['data']['stored'], $stuck );
+check( 'and nothing is written, no action', $stuck['before'] === $stuck['after'] && array() === $stuck['fired'], $stuck );
 
 // 4. The editor's form goes through the gate, each language behind its own nonce.
 $box = array( 'multilang_title_de' => $raw['title'], 'multilang_content_de' => $raw['content'], 'multilang_excerpt_de' => $raw['excerpt'], 'multilang_slug_de' => $raw['slug'], 'multilang_title_tr' => 'Unsigned' );
