@@ -4,7 +4,7 @@ Tags: multilingual, translation, translate, language switcher, hreflang
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.10.2
+Stable tag: 1.11.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -160,6 +160,19 @@ In the [support forum](https://wordpress.org/support/plugin/multilify/). For a b
 
 == Changelog ==
 
+= 1.11.0 =
+New
+* WP-CLI commands: `wp multilify status` shows how much of the site is translated into each language, `wp multilify language` lists, adds, changes and removes languages, and `wp multilify translation` reads and stores the translation of a post or page. A language added this way answers at once, without a rewrite flush
+* On WordPress 6.9 and newer, four abilities in the Abilities API, for AI agents and other tools: `multilify/list-languages`, `multilify/get-translation`, `multilify/set-translation` and `multilify/get-translation-status`. Each asks for the capability the editor asks for
+* Functions for themes and other plugins: `multilify_get_languages()`, `multilify_get_current_language()`, `multilify_get_translation()`, `multilify_get_language_url()` and `multilify_set_translation()`, with the action `multilify_translation_saved` and the filter `multilify_language_url`
+* A setting on the Languages screen that keeps the languages and translations in the database when the plugin is deleted
+* The Translations box shows the address of each language's version under its slug field, as a link once that version can be opened
+* After you add a language, the notice names its address and leads to a page you can translate
+* The Languages screen says when the site uses plain permalinks, under which no language address works, and which languages WordPress has no files for yet
+
+Changes
+* A new install no longer sends first-time visitors of the home page to the language of their browser. The checkbox under First visit turns it on. A site that already runs the plugin keeps the setting it has
+
 = 1.10.2 =
 Fixes
 * A language added outside the Languages screen, by WP-CLI, an importer or another plugin, answered 404 at every address under its prefix until the permalinks were saved again. The plugin now renews its address rules whenever the list of languages changes, whoever changed it
@@ -232,6 +245,9 @@ Admin
 Earlier versions are listed in the [release notes](https://multilify.com/en/releases).
 
 == Upgrade Notice ==
+
+= 1.11.0 =
+Adds WP-CLI commands, abilities for AI agents and functions for themes, a setting that keeps your translations when the plugin is deleted, and clearer first steps on the Languages screen. New installs start with the browser redirect off. Nothing to do after updating.
 
 = 1.10.2 =
 Fixes languages added outside the Languages screen answering 404, slow answers to very long addresses, lost rewrite rules of themes and other plugins, and block CSS kept in a translation. Nothing to do after updating.
