@@ -127,6 +127,8 @@ function step_setup() {
 				'post_title'   => 'First run ' . $name,
 				'post_name'    => 'nameless' === $name ? '' : 'first-run-' . $name,
 				'post_content' => 'Text',
+				// An hour older: of two entries published in one second, MySQL and SQLite each call another the newest.
+				'post_date'    => 'front' === $name ? wp_date( 'Y-m-d H:i:s', time() - HOUR_IN_SECONDS ) : '',
 			)
 		);
 	}
