@@ -369,7 +369,7 @@ function step_meta_box( $args ) {
 /**
  * Serve an address up to the template and read what a theme would print.
  *
- * @param array $args Address, and optionally a static front page and the filter to add: host, query or root.
+ * @param array $args Address, and optionally a static front page and the filter to add, named by what it returns.
  * @return array Redirect, or the entry, the functions' answers and the addresses printed.
  */
 function step_page( $args ) {
@@ -378,9 +378,14 @@ function step_page( $args ) {
 			'multilify_language_url',
 			function ( $url, $lang, $post_id ) use ( $args ) {
 				$changed = array(
-					'host'  => 'https://' . $lang . '.example.com/' . $post_id . '/',
-					'query' => untrailingslashit( $url ) . '?from=' . $lang,
-					'root'  => home_url( '/' ),
+					'host'       => 'https://' . $lang . '.example.com/' . $post_id . '/',
+					'query'      => untrailingslashit( $url ) . '?from=' . $lang,
+					'root'       => home_url( '/' ),
+					'root query' => home_url( '/' ) . '?lang=' . $lang,
+					'root path'  => '/?lang=' . $lang,
+					'nothing'    => null,
+					'blank'      => ' ',
+					'list'       => array( $url ),
 				);
 
 				return $changed[ $args['filter'] ];
@@ -528,7 +533,7 @@ $cases = array(
 	'update to what it is'            => array( 'en', 'update_language', array( 'tr', array( 'name' => 'Turkce', 'flag' => 'TR', 'tagline' => 'Slogan' ) ), false ),
 	'update to a flag in the list'    => array( 'en', 'update_language', array( 'tr', array( 'flag' => 'DE' ) ), 'duplicate_flag' ),
 	'update a missing language'       => array( 'en', 'update_language', array( 'fr', array( 'name' => 'x', 'flag' => 'F' ) ), 'not_found' ),
-	'update, flag before not found'   => array( 'en', 'update_language', array( 'fr', array( 'flag' => 'DE' ) ), 'duplicate_flag' ),
+	'update a missing one, flag used' => array( 'en', 'update_language', array( 'fr', array( 'flag' => 'DE' ) ), 'not_found' ),
 	'delete'                          => array( 'en', 'delete_language', array( 'tr' ), true ),
 	'delete the default'              => array( 'en', 'delete_language', array( 'en' ), 'delete_default' ),
 	'delete a missing language'       => array( 'en', 'delete_language', array( 'fr' ), 'not_found' ),
@@ -708,7 +713,7 @@ check( 'a filtered address reaches the switcher', '' === $got['redirect'] && arr
 check( 'and the hreflang tags', $to + array( 'x-default' => $to['en'] ) === $got['hreflang'], $got );
 check( 'and the function', $to['tr'] === $got['entry'] && $to['tr'] === $got['here'], $got );
 
-foreach ( array( 'host', 'query', 'root' ) as $filter ) {
+foreach ( array( 'host', 'query', 'root', 'root query', 'root path' ) as $filter ) {
 	$got = run( 'page', array( 'uri' => '/tr/rihtim/', 'entry' => $entry, 'filter' => $filter ) );
 	check( 'filter ' . $filter . ': the entry answers without a redirect', '' === $got['redirect'] && $entry === $got['id'], $got );
 	$got = run( 'page', array( 'uri' => '/tr/liman-yazisi/', 'entry' => $entry, 'filter' => $filter ) );
@@ -719,6 +724,14 @@ foreach ( array( 'host', 'query', 'root' ) as $filter ) {
 	check( 'filter ' . $filter . ': a static front page answers without a redirect', '' === $got['redirect'] && $state['page'] === $got['id'], $got );
 	$got = run( 'page', array( 'uri' => '/', 'entry' => $entry, 'filter' => $filter, 'accept' => 'tr' ) );
 	check( 'filter ' . $filter . ': a first visitor lands on the language home', ( 'query' === $filter ? $home . '/tr?from=tr' : $home . '/tr/' ) === $got['redirect'], $got );
+}
+
+// A callback that returns nothing, or something that is no address.
+foreach ( array( 'nothing', 'blank', 'list' ) as $filter ) {
+	$got = run( 'page', array( 'uri' => '/tr/rihtim/', 'entry' => $entry, 'filter' => $filter ) );
+	check( 'filter ' . $filter . ': the switcher and the function keep the plugin\'s own addresses', '' === $got['redirect'] && array_values( $own ) === $got['switcher'] && $own['tr'] === $got['entry'], $got );
+	$got = run( 'page', array( 'uri' => '/', 'entry' => $entry, 'filter' => $filter, 'accept' => 'tr' ) );
+	check( 'filter ' . $filter . ': a first visitor lands on the language home', $home . '/tr/' === $got['redirect'], $got );
 }
 
 $got = run( 'page', array( 'uri' => '/de/services-other/2/', 'entry' => $state['other'], 'filter' => 'query' ) );

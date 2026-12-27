@@ -207,6 +207,12 @@ refuses( 'translation set of a missing entry', array( 'multilify', 'translation'
 refuses( 'translation set into a missing language', array( 'multilify', 'translation', 'set', $post, 'es', '--title=x' ), $says( 'not_found' ) );
 refuses( 'translation set with a file that is not there', array( 'multilify', 'translation', 'set', $post, 'fr', '/no/such/file' ), "Unable to read content from '/no/such/file'." );
 refuses( 'translation set with a file and --content', array( 'multilify', 'translation', 'set', $post, 'fr', '-', '--content=x' ), 'Give the content as a file or with --content, not both.' );
+
+// A pipe whose command failed, or a file that came out empty, would remove the content.
+$empty = tempnam( sys_get_temp_dir(), 'mlf' );
+refuses( 'translation set with nothing on STDIN', array( 'multilify', 'translation', 'set', $post, 'fr', '-' ), 'No content came from STDIN. To remove the content, pass --content="".' );
+refuses( 'translation set with an empty file', array( 'multilify', 'translation', 'set', $post, 'fr', $empty ), "No content came from '{$empty}'. To remove the content, pass --content=\"\"." );
+unlink( $empty );
 refuses( 'translation get of a missing entry', array( 'multilify', 'translation', 'get', '99999999', 'fr' ), 'That entry does not exist.' );
 refuses( 'translation get in a missing language', array( 'multilify', 'translation', 'get', $post, 'es' ), $says( 'not_found' ) );
 

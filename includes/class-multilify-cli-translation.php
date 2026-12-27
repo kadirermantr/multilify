@@ -115,7 +115,8 @@ class Multilify_CLI_Translation {
 	 * : Language code.
 	 *
 	 * [<file>]
-	 * : Read the content from this file. Pass - to read it from STDIN.
+	 * : Read the content from this file. Pass - to read it from STDIN. An empty
+	 * file or pipe is refused: --content="" removes the content.
 	 *
 	 * [--title=<text>]
 	 * : Translated title.
@@ -188,14 +189,22 @@ class Multilify_CLI_Translation {
 	 */
 	private function read( $file ) {
 		if ( '-' === $file ) {
-			return (string) file_get_contents( 'php://stdin' );
+			$content = file_get_contents( 'php://stdin' );
+			$source  = 'STDIN';
+		} else {
+			$content = is_readable( $file ) && ! is_dir( $file ) ? file_get_contents( $file ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local file named on the command line.
+			$source  = "'{$file}'";
 		}
 
-		// A blank content removes the translation, so a file that cannot be read must not pass for one.
-		$content = is_readable( $file ) && ! is_dir( $file ) ? file_get_contents( $file ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local file named on the command line.
-
 		if ( false === $content ) {
-			WP_CLI::error( "Unable to read content from '{$file}'." );
+			WP_CLI::error( "Unable to read content from {$source}." );
+		}
+
+		// An empty file or pipe is what a command that failed leaves behind,
+		// and stored, it would take the translation's content away. Removing
+		// it on purpose takes the option.
+		if ( '' === trim( $content ) ) {
+			WP_CLI::error( "No content came from {$source}. To remove the content, pass --content=\"\"." );
 		}
 
 		return $content;

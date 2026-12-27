@@ -117,7 +117,7 @@ The original text, at that language's address. Search engines are pointed to the
 
 = What happens if I deactivate or delete it? =
 
-Deactivate it and your original posts stay as you wrote them. The language addresses stop working, the translations stay in the database, and `[multilify_switcher]` shows as plain text where you used it. Deleting the plugin also deletes every translation, unless you first tick Keep the languages and translations in the database on the Languages screen. With that on, installing the plugin again brings them back. There is no export to a file yet.
+Deactivate it and your original posts stay as you wrote them. The language addresses stop working, the translations stay in the database, and `[multilify_switcher]` shows as plain text where you used it. Deleting the plugin also deletes every translation, unless you first tick Keep the languages and translations in the database on the Languages screen. With that on, installing the plugin again brings them back. On a multisite network each site has this setting for itself. There is no export to a file yet.
 
 = Does it work with WooCommerce? =
 

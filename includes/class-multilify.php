@@ -872,7 +872,11 @@ class Multilify {
 			}
 		}
 
-		$saved  = null === $at ? array() : $languages[ $at ];
+		if ( null === $at ) {
+			return $this->language_error( 'not_found' );
+		}
+
+		$saved  = $languages[ $at ];
 		$edited = $saved;
 
 		if ( isset( $fields['name'] ) ) {
@@ -890,10 +894,6 @@ class Multilify {
 			if ( $edited['flag'] !== $saved_flag && $this->flag_in_use( $edited['flag'], $languages, $code ) ) {
 				return $this->language_error( 'duplicate_flag' );
 			}
-		}
-
-		if ( null === $at ) {
-			return $this->language_error( 'not_found' );
 		}
 
 		foreach ( $this->clean_site_identity( $fields ) as $key => $value ) {
@@ -4276,7 +4276,7 @@ class Multilify {
 
 		// The front page lives at the language home, never under its own slug.
 		if ( $post->ID === $this->front_page_id() ) {
-			return $lang === $this->get_default_language() ? $url : $this->get_language_url( $lang );
+			return $lang === $this->get_default_language() ? $url : $this->get_unfiltered_language_url( $lang );
 		}
 
 		return $this->translated_permalink( $post, $lang, $url );
@@ -4812,9 +4812,18 @@ class Multilify {
 		// would send them in circles. Both go to the plugin's own address.
 		$home = $this->get_unfiltered_language_url( $target );
 		$url  = wp_validate_redirect( $this->get_language_url( $target ), $home );
+		$to   = wp_parse_url( $url );
+		$root = wp_parse_url( home_url( '/' ) );
 
-		if ( untrailingslashit( $url ) === untrailingslashit( home_url() ) ) {
-			$url = $home;
+		// The root is the root with a query string behind it too, as a path
+		// alone and under the other scheme. An address without a path of its
+		// own is read from this request, which is the root's.
+		if ( is_array( $to ) && isset( $root['host'], $root['path'] ) ) {
+			$path = isset( $to['path'] ) ? $to['path'] : ( isset( $to['host'] ) ? '/' : $root['path'] );
+
+			if ( ( ! isset( $to['host'] ) || 0 === strcasecmp( $to['host'], $root['host'] ) ) && untrailingslashit( $path ) === untrailingslashit( $root['path'] ) ) {
+				$url = $home;
+			}
 		}
 
 		wp_safe_redirect( $this->with_query_string( $url ), 302 );
@@ -5337,13 +5346,17 @@ class Multilify {
 	 */
 	public function get_language_url( $lang_code, $post_id = null ) {
 		$post = $post_id ? get_post( $post_id ) : null;
+		$own  = $this->get_unfiltered_language_url( $lang_code, $post_id );
 
 		/**
 		 * Filters the address of an entry, or of the home, in a language.
 		 *
-		 * Changes where links, alternates and sitemaps point. A request is still
-		 * matched, and an old or untranslated name redirected, by the plugin's
-		 * own address, so an address returned here has to answer by itself.
+		 * Changes where one language points to another: the language switcher,
+		 * the alternates, the sitemaps, the redirect of a first visitor and the
+		 * canonical address of a view without a translation. An entry's own
+		 * permalink and canonical address stay the plugin's, and a request is
+		 * still matched, and an old or untranslated name redirected, by them,
+		 * so an address returned here has to answer by itself.
 		 *
 		 * @since 1.11.0
 		 *
@@ -5351,7 +5364,11 @@ class Multilify {
 		 * @param string $lang_code Language code.
 		 * @param int    $post_id   Entry, or 0 for the language home.
 		 */
-		return (string) apply_filters( 'multilify_language_url', $this->get_unfiltered_language_url( $lang_code, $post_id ), $lang_code, $post instanceof WP_Post ? $post->ID : 0 );
+		$url = apply_filters( 'multilify_language_url', $own, $lang_code, $post instanceof WP_Post ? $post->ID : 0 );
+
+		// A callback that returns nothing, or something that is no address,
+		// printed an empty link and sent a first visitor to an empty page.
+		return is_string( $url ) && '' !== trim( $url ) ? $url : $own;
 	}
 
 	/**

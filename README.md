@@ -66,7 +66,7 @@ Under a prefix, a post or custom post type has its slug alone: `/blog/hello/` be
 | `multilify_enable_browser_detection` | Whether the site root redirects by browser language. Default: the setting on the Languages screen |
 | `multilify_is_crawler` | Which user agents that redirect leaves alone |
 | `multilify_flag_choices` | The flags offered in the picker |
-| `multilify_language_url` | The address of an entry, or of the home, in a language: where links, alternates and sitemaps point. Requests are still matched by the plugin's own address |
+| `multilify_language_url` | The address of an entry, or of the home, in a language: where the language switcher, the alternates and the sitemaps point. An entry's own permalink and canonical address stay the plugin's, and requests are still matched by them |
 
 For example, to translate WooCommerce products:
 
