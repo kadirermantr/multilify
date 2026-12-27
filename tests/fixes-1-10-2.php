@@ -183,6 +183,24 @@ function step_rules( $args ) {
 }
 
 /**
+ * Where the stored rules hold a theme's two rules and the rules of a language.
+ *
+ * @param array $args The language's code.
+ * @return array The place of each of the theme's rules, and of the language's first and last.
+ */
+function step_order( $args ) {
+	$keys = array_keys( (array) get_option( 'rewrite_rules' ) );
+	$own  = array_keys( preg_grep( '#^\^?' . $args['code'] . '/#', $keys ) );
+
+	return array(
+		'early' => array_search( '^theme-early/?$', $keys, true ),
+		'first' => $own ? min( $own ) : false,
+		'last'  => $own ? max( $own ) : false,
+		'late'  => array_search( '^theme-late/?$', $keys, true ),
+	);
+}
+
+/**
  * Which of the given patterns the stored rules hold.
  *
  * @param array $args The patterns.
@@ -333,8 +351,11 @@ function step_revision( $args ) {
 	);
 
 	// As an administrator stored them, the second after the revision was taken.
+	// The first is rewritten since, so only a restore that copies the
+	// revision's own text back can end with it.
 	update_post_meta( $post, '_multilang_content_' . $codes[0], wp_slash( $text ) );
 	$revision = _wp_put_post_revision( $post );
+	update_post_meta( $post, '_multilang_content_' . $codes[0], 'Rewritten since' );
 	update_post_meta( $post, '_multilang_content_' . $codes[1], wp_slash( $text ) );
 
 	if ( ! empty( $args['no css'] ) ) {
@@ -469,6 +490,10 @@ $got = run( 'rules', array( 'code' => 'pt' ) );
 check( 'and drops the rules of the language taken off the list', 0 === $got, $got );
 $got = run( 'rules' );
 check( 'and keeps the rules of the one still on it', $got > 0, $got );
+// The first rule that matches decides a request, so the plugin's rules keep
+// their turn: after a rule registered before them, ahead of one registered after.
+$got = run( 'order', array( 'code' => 'it' ) );
+check( 'and leaves the plugin\'s rules between the theme\'s two', is_int( $got['early'] ) && is_int( $got['first'] ) && is_int( $got['late'] ) && $got['early'] < $got['first'] && $got['last'] < $got['late'], $got );
 
 $got = run( 'changes' );
 foreach ( array(

@@ -2965,6 +2965,14 @@ class Multilify {
 		$default       = $this->get_default_language();
 		$comments_base = $wp_rewrite instanceof WP_Rewrite && $wp_rewrite->comments_base ? preg_quote( $wp_rewrite->comments_base, '#' ) : 'comments';
 
+		// Where the rules of an earlier call stand among the top rules, for this
+		// call to put its own back there.
+		$place = false;
+
+		if ( $this->own_rules && $wp_rewrite instanceof WP_Rewrite ) {
+			$place = array_search( array_key_first( $this->own_rules ), array_keys( $wp_rewrite->extra_rules_top ), true );
+		}
+
 		// Rules from an earlier call, on another site of a network for one,
 		// would otherwise be written into this site's stored rules.
 		$this->remove_rewrite_rules();
@@ -3146,6 +3154,14 @@ class Multilify {
 		// What this call added is the plugin's own, and only that is taken out
 		// again: a theme's rule may carry lang= as well.
 		$this->own_rules = $wp_rewrite instanceof WP_Rewrite ? array_diff_assoc( $wp_rewrite->extra_rules_top, $others ) : array();
+
+		// Registered a second time the rules go to the end, behind a rule another
+		// plugin added after the first time, and the first rule that matches
+		// decides a request: an address would change hands with the flush.
+		if ( false !== $place && $place < count( $others ) ) {
+			$kept                        = array_diff_key( $others, $this->own_rules );
+			$wp_rewrite->extra_rules_top = array_slice( $kept, 0, $place, true ) + $this->own_rules + $kept;
+		}
 
 		// Add lang query var.
 		add_rewrite_tag( '%lang%', '([^&]+)' );
