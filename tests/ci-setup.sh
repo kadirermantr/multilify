@@ -28,6 +28,7 @@ fetch() {
 
 if [ -z "${WP_CLI_PHAR:-}" ]; then
 	WP_CLI_PHAR="$downloads/wp-cli.phar"
+	downloaded=1
 	release="https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar"
 	fetch "$release" wp-cli.phar
 	fetch "$release.sha512" wp-cli.phar.sha512
@@ -39,10 +40,6 @@ if [ -z "${WP_CLI_PHAR:-}" ]; then
 		echo "The WP-CLI download does not match its published SHA-512." >&2
 		exit 1
 	fi
-
-	# Left beside WordPress, where tests/cli.php can be pointed at it.
-	mv "$WP_CLI_PHAR" "$wp/wp-cli.phar"
-	WP_CLI_PHAR="$wp/wp-cli.phar"
 fi
 
 if [ "$version" = latest ]; then
@@ -101,6 +98,20 @@ cli plugin activate multilify
 # A test that sets no languages of its own finds these four.
 cli option update multilify_languages --format=json '[{"code":"en","name":"English","flag":""},{"code":"de","name":"Deutsch","flag":""},{"code":"es","name":"Español","flag":""},{"code":"tr","name":"Türkçe","flag":""}]'
 cli rewrite structure '/%postname%/'
+
+# WordPress works out its own address from where the command's file lies.
+# Installed from a phar inside the WordPress folder, or in a folder above it,
+# it stored that folder's path in every address.
+if ! cli option get home | grep -x 'http://127.0.0.1:8765' > /dev/null; then
+	echo "WordPress did not store http://127.0.0.1:8765 as its address, but:" >&2
+	cli option get home >&2 || true
+	exit 1
+fi
+
+# The phar is left beside WordPress only now, where tests/cli.php looks for it.
+if [ -n "${downloaded:-}" ]; then
+	mv "$WP_CLI_PHAR" "$wp/wp-cli.phar"
+fi
 
 # What is logged from here on comes from the tests.
 rm -f "$wp/wp-content/debug.log"
