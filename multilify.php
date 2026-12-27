@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Multilify
  * Plugin URI: https://multilify.com
- * Description: A powerful multilingual content management system for WordPress. Supports unlimited languages with custom slugs, SEO optimization, and performance caching.
+ * Description: Translate posts and pages inside the original post, with a title, slug and content for each language and an address of its own for each translation.
  * Version: 1.10.2
  * Requires at least: 5.8
  * Requires PHP: 7.4

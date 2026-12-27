@@ -1,4 +1,4 @@
-=== Multilify ===
+=== Multilify: Multilingual Translation Without Duplicate Posts ===
 Contributors: kadirerman
 Tags: multilingual, translation, translate, language switcher, hreflang
 Requires at least: 5.8
@@ -58,6 +58,12 @@ It does not translate menu labels you typed yourself, widgets, your theme's own 
 
 A product stays one product in every language, so its price, stock, SKU and orders are shared. You translate its name, slug and long description, after adding products to Multilify with one line of code. The questions below have the line, and what stays untranslated.
 
+= For Developers and AI Agents =
+
+* WP-CLI commands: `wp multilify status` shows how much is translated, `wp multilify language` lists, adds, changes and removes languages, and `wp multilify translation` reads and stores a translation
+* On WordPress 6.9 and newer, abilities in the Abilities API that list the languages, read and store a translation, and count what is translated
+* Functions for themes and other plugins, such as `multilify_get_translation()` and `multilify_get_language_url()`, an action that fires when a translation is saved, and ten filters
+
 = What It Does Not Do =
 
 * Translate for you. There is no machine translation in it
@@ -70,7 +76,7 @@ A product stays one product in every language, so its price, stock, SKU and orde
 
 = Learn More =
 
-* [Documentation](https://multilify.com/en/docs): addresses, the switcher and the filters
+* [Documentation](https://multilify.com/en/docs): addresses, the switcher, the commands and the filters
 * [Moving from Polylang, WPML or TranslatePress](https://multilify.com/en/migrate)
 * [Translating with an AI agent](https://multilify.com/en/agents)
 * [More questions and answers](https://multilify.com/en/faq)
@@ -95,7 +101,7 @@ Yes. There is no paid version, no account, no word limit and no limit on the num
 
 = Does it translate for me? =
 
-No. You type or paste each translation into its box. If you work with an AI agent that can run WP-CLI on your site, [this guide](https://multilify.com/en/agents) tells it how to write the translations. Your text then goes to the agent you chose, not to Multilify.
+No. You type or paste each translation into its box. An AI agent of your own can write them too, through the plugin's WP-CLI commands or, on WordPress 6.9 and newer, its abilities, and [this guide](https://multilify.com/en/agents) tells the agent how. Your text then goes to the agent you chose, not to Multilify.
 
 = Will it change my URLs? =
 
@@ -103,7 +109,7 @@ No. The default language keeps the addresses it has, and every other language ge
 
 = Will visitors be redirected by the language of their browser? =
 
-At your home page, yes, once the site has a second language. A visitor goes to the language of their browser, or to the one they last picked in the switcher. Logged-in users and search engine crawlers are not redirected. To turn it off, clear the checkbox under First visit on the Languages screen.
+Only if you turn it on. Tick the checkbox under First visit on the Languages screen, and a visitor who opens your home page goes to the language of their browser, or to the one they last picked in the switcher. Logged-in users and search engine crawlers are not redirected. A site that ran the plugin before 1.11.0 keeps the setting it had, which was on unless you had turned it off.
 
 = What does a visitor see when a post is not translated yet? =
 
@@ -111,7 +117,7 @@ The original text, at that language's address. Search engines are pointed to the
 
 = What happens if I deactivate or delete it? =
 
-Deactivate it and your original posts stay as you wrote them. The language addresses stop working, the translations stay in the database, and `[multilify_switcher]` shows as plain text where you used it. Deleting the plugin also deletes every translation, and there is no export yet, so deactivate it rather than delete it if you may want them again.
+Deactivate it and your original posts stay as you wrote them. The language addresses stop working, the translations stay in the database, and `[multilify_switcher]` shows as plain text where you used it. Deleting the plugin also deletes every translation, unless you first tick Keep the languages and translations in the database on the Languages screen. With that on, installing the plugin again brings them back. There is no export to a file yet.
 
 = Does it work with WooCommerce? =
 

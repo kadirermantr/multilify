@@ -31,7 +31,8 @@ composer require wp-plugin/multilify
 - Category, tag, author and date archives and feeds under each language prefix, with translatable names and descriptions for terms, and a site title and tagline for each language
 - A Languages column in the post lists, and a count of translated entries for each language on the settings screen
 - Translated text and addresses passed on to Yoast SEO, Rank Math, SEOPress, All in One SEO, Slim SEO and The SEO Framework
-- A redirect at the site root to the visitor's browser language, on by default once there are two languages. A checkbox on the Languages screen turns it off
+- A redirect at the site root to the visitor's browser language, for sites that turn it on with a checkbox on the Languages screen
+- WP-CLI commands, abilities for AI agents and functions for themes and other plugins, all listed below
 - No requests to other servers from the plugin's code, no account and no paid version
 
 ## What It Does Not Do
@@ -43,8 +44,8 @@ composer require wp-plugin/multilify
 - **Page builders that keep their own data**, such as Elementor. Multilify translates what passes through `the_content`.
 - **WooCommerce attributes and variation options.** Product names, slugs and long descriptions work once `product` is added through `multilify_post_types`.
 - **Regional codes and domains.** A language code is two to five lowercase letters, so `pt-br` does not fit, and every language is a prefix on the same domain.
-- **Import and export.** Deleting the plugin deletes the translations. Deactivating it keeps them.
-- **REST.** `/wp-json/` answers in the default language, and translations are not in its responses.
+- **Import and export.** Deleting the plugin deletes the translations, unless the setting on the Languages screen that keeps them is on. Deactivating it keeps them.
+- **REST.** WordPress's own routes under `/wp-json/` answer in the default language, and translations are not in their responses. On WordPress 6.9 and newer the abilities below read and write them.
 
 ## How It Works
 
@@ -65,6 +66,7 @@ Under a prefix, a post or custom post type has its slug alone: `/blog/hello/` be
 | `multilify_enable_browser_detection` | Whether the site root redirects by browser language. Default: the setting on the Languages screen |
 | `multilify_is_crawler` | Which user agents that redirect leaves alone |
 | `multilify_flag_choices` | The flags offered in the picker |
+| `multilify_language_url` | The address of an entry, or of the home, in a language: where links, alternates and sitemaps point. Requests are still matched by the plugin's own address |
 
 For example, to translate WooCommerce products:
 
@@ -75,6 +77,35 @@ add_filter( 'multilify_post_types', function ( $types ) {
 	return $types;
 } );
 ```
+
+## Action and Functions
+
+`multilify_translation_saved` fires once after a translation was written, with the entry's ID, the language code and what is stored now for each field of that write.
+
+| Function | What it gives |
+| --- | --- |
+| `multilify_get_languages()` | The languages, in the order the switcher shows them |
+| `multilify_get_current_language()` | The code of the language being served |
+| `multilify_get_translation( $post_id, $field, $lang )` | A stored title, content, excerpt or slug, or an empty string when there is none |
+| `multilify_get_language_url( $lang, $post_id )` | The address of an entry, or of the home, in a language |
+| `multilify_set_translation( $post_id, $lang, $fields )` | Stores a translation and returns what is stored now, or a `WP_Error` with the reason nothing was written |
+
+## WP-CLI
+
+```bash
+wp multilify language add de
+wp multilify translation set 1 de --title="Hallo Welt" --slug=hallo-welt
+wp multilify translation set 1 de hallo-welt.html --user=admin
+wp multilify status
+```
+
+`wp multilify language` lists, adds, changes and removes languages and sets the default one. `wp multilify translation get` reads a translation, and `set` stores one, its content from a file or from STDIN. A language added this way answers at once, without a rewrite flush.
+
+The text is filtered as WordPress filters a post for the current user, and a command runs without a user unless one is named. Give `--user` with an administrator to keep markup such as an iframe. `wp help multilify` has every option.
+
+## Abilities
+
+On WordPress 6.9 and newer the plugin registers four abilities in a `multilify` category, for AI agents and other tools that use the Abilities API: `multilify/list-languages`, `multilify/get-translation`, `multilify/set-translation` and `multilify/get-translation-status`. Each asks for the capability the editor asks for.
 
 ## Contributing
 
