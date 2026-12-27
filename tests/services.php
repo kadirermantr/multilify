@@ -81,7 +81,8 @@ function snapshot() {
 		'languages' => get_option( 'multilify_languages' ),
 		'default'   => get_option( 'multilify_default_language' ),
 		'redirect'  => get_option( 'multilify_browser_redirect', 'absent' ),
-		'flush'     => (int) get_option( 'multilify_flush_rewrite_rules' ),
+		// An ask for a flush stores a mark of its own each time: 1 says one is waiting.
+		'flush'     => (int) (bool) get_option( 'multilify_flush_rewrite_rules' ),
 		'cache'     => wp_cache_get( 'last_changed', 'multilify' ),
 	);
 }
