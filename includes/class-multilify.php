@@ -3316,11 +3316,15 @@ class Multilify {
 		// when it started. Another request may have flushed since, or stored
 		// a newer list and asked again: these rules written over that list's
 		// would take its new language's addresses away.
+		//
+		// The list is read before the ask. Read after it, a list another
+		// request stored and flushed between the two reads would be taken
+		// for the one these rules were built from.
+		$languages = $this->stored_languages();
+
 		if ( $this->waiting_flush() !== $asked ) {
 			return;
 		}
-
-		$languages = $this->stored_languages();
 
 		flush_rewrite_rules();
 

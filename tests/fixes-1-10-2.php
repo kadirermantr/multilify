@@ -225,6 +225,8 @@ function step_overtaken() {
 	$plugin  = Multilify::get_instance();
 	$flushes = 0;
 	$during  = null;
+	$between = null;
+	$reads   = 0;
 	$stored  = function ( $name = 'multilify_flush_rewrite_rules' ) use ( $wpdb ) {
 		return $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
 	};
@@ -246,7 +248,22 @@ function step_overtaken() {
 		}
 	);
 
-	$case = function ( $before, $while = null ) use ( $plugin, $stored, &$flushes, &$during ) {
+	// The request looks at the table twice before it flushes, for the list
+	// and for the ask. Every query passes this filter before it runs.
+	add_filter(
+		'query',
+		function ( $query ) use ( &$between, &$reads ) {
+			if ( $between && 1 === preg_match( "/^SELECT option_value FROM \S+ WHERE option_name (= '[a-z_]+'$|IN \()/", $query ) && 2 === ++$reads ) {
+				$run     = $between;
+				$between = null;
+				$run();
+			}
+
+			return $query;
+		}
+	);
+
+	$case = function ( $before, $while = null, $amid = null ) use ( $plugin, $stored, &$flushes, &$during, &$between, &$reads ) {
 		$plugin->request_rewrite_flush();
 
 		if ( $before ) {
@@ -254,9 +271,12 @@ function step_overtaken() {
 		}
 
 		$flushes = 0;
+		$reads   = 0;
 		$during  = $while;
+		$between = $amid;
 		$plugin->maybe_flush_rewrite_rules();
-		$during = null;
+		$during  = null;
+		$between = null;
 
 		return array( $flushes > 0, $stored() );
 	};
@@ -297,6 +317,19 @@ function step_overtaken() {
 	);
 
 	$got['list during'] = $case(
+		null,
+		function () use ( $another, $newer ) {
+			$another( $newer, 'multilify_languages' );
+			$another( '0' );
+		}
+	);
+
+	$another( $list, 'multilify_languages' );
+
+	// The same, done between this request's two looks at the table: the list
+	// it finds there is the newer one already, and nothing is waiting.
+	$got['list between'] = $case(
+		null,
 		null,
 		function () use ( $another, $newer ) {
 			$another( $newer, 'multilify_languages' );
@@ -626,6 +659,7 @@ check( 'a flush another request has made since is not made again', array( false,
 check( 'a flush asked for again since is left to a later request', array( false, 'newer' ) === $got['asked since'], $got['asked since'] );
 check( 'a flush asked for again during the flush stays asked for', array( true, 'newer' ) === $got['asked during'], $got['asked during'] );
 check( 'a list another request stored and flushed during the flush is asked for again', true === $got['list during'][0] && 1 === preg_match( '/^[0-9a-f-]{36}$/', (string) $got['list during'][1] ), $got['list during'] );
+check( 'a list another request stored and flushed between this request\'s two reads is not flushed over', array( false, '0' ) === $got['list between'], $got['list between'] );
 check( 'a flush nobody else has touched is made and cleared', array( true, '0' ) === $got['its own'], $got['its own'] );
 
 // 2. A long path. 4096 is EP_PAGES, 64 is EP_ROOT: WordPress is not loaded here.
