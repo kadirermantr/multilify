@@ -3223,6 +3223,45 @@ class Multilify {
 	}
 
 	/**
+	 * Take the ask this request read, unless another has been made since.
+	 *
+	 * One statement compares and clears. Between a read and a write of its
+	 * own, another request's ask could arrive and be cleared unseen.
+	 *
+	 * @param string $asked The mark this request read when it started.
+	 */
+	private function take_flush( $asked ) {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- update_option() writes by name alone, whatever the option holds by then.
+		$taken = $wpdb->query(
+			$wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = '0' WHERE option_name = %s AND option_value = %s", 'multilify_flush_rewrite_rules', $asked )
+		);
+
+		// The cache still holds the mark, and a persistent one would hand it to every later request.
+		if ( $taken ) {
+			wp_cache_delete( 'alloptions', 'options' );
+			wp_cache_delete( 'multilify_flush_rewrite_rules', 'options' );
+		}
+	}
+
+	/**
+	 * Read the languages and the default as the database holds them now.
+	 *
+	 * @return string Both values as they are stored, to tell one moment from another.
+	 */
+	private function stored_languages() {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- As in waiting_flush(): the cache holds this request's own copy.
+		$values = $wpdb->get_col(
+			$wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name IN ( %s, %s ) ORDER BY option_name", 'multilify_languages', 'multilify_default_language' )
+		);
+
+		return implode( "\n", $values );
+	}
+
+	/**
 	 * Ask for new rewrite rules when a stored language list has other codes.
 	 *
 	 * The rules are built from the codes, in their order, so a new name or flag
@@ -3281,11 +3320,18 @@ class Multilify {
 			return;
 		}
 
+		$languages = $this->stored_languages();
+
 		flush_rewrite_rules();
 
 		// An ask made while the rules were being written is a later request's.
-		if ( $this->waiting_flush() === $asked ) {
-			update_option( 'multilify_flush_rewrite_rules', 0, true );
+		$this->take_flush( $asked );
+
+		// A request held up here writes its rules after those of a list
+		// stored in the meantime, whose own flush has come and gone. Nothing
+		// is waiting by then, so it asks again.
+		if ( $this->stored_languages() !== $languages ) {
+			$this->request_rewrite_flush();
 		}
 	}
 

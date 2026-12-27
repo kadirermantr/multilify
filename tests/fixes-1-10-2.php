@@ -213,8 +213,9 @@ function step_stored( $args ) {
 /**
  * What a request does with a flush that another request has dealt with since.
  *
- * A request reads its options when it starts. The flag is written here past
- * that copy, straight to the table, the way another request's write lands.
+ * A request reads its options when it starts. The flag and the list are
+ * written here past that copy, straight to the table, the way another
+ * request's write lands.
  *
  * @return array Whether each case flushed, and what the table holds after it.
  */
@@ -224,11 +225,11 @@ function step_overtaken() {
 	$plugin  = Multilify::get_instance();
 	$flushes = 0;
 	$during  = null;
-	$stored  = function () use ( $wpdb ) {
-		return $wpdb->get_var( "SELECT option_value FROM {$wpdb->options} WHERE option_name = 'multilify_flush_rewrite_rules'" );
+	$stored  = function ( $name = 'multilify_flush_rewrite_rules' ) use ( $wpdb ) {
+		return $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
 	};
-	$another = function ( $value ) use ( $wpdb ) {
-		$wpdb->update( $wpdb->options, array( 'option_value' => $value ), array( 'option_name' => 'multilify_flush_rewrite_rules' ) );
+	$another = function ( $value, $name = 'multilify_flush_rewrite_rules' ) use ( $wpdb ) {
+		$wpdb->update( $wpdb->options, array( 'option_value' => $value ), array( 'option_name' => $name ) );
 	};
 
 	// WordPress passes the rules through this filter each time it builds them.
@@ -260,7 +261,7 @@ function step_overtaken() {
 		return array( $flushes > 0, $stored() );
 	};
 
-	return array(
+	$got = array(
 		'flushed since' => $case(
 			function () use ( $another ) {
 				$another( '0' );
@@ -277,8 +278,37 @@ function step_overtaken() {
 				$another( 'newer' );
 			}
 		),
-		'its own'       => $case( null ),
 	);
+
+	// The other request stored a list, flushed rules of its own and took its
+	// own ask, all while this one was writing: these rules land on top.
+	$list  = $stored( 'multilify_languages' );
+	$newer = maybe_serialize(
+		array_merge(
+			(array) maybe_unserialize( $list ),
+			array(
+				array(
+					'code' => 'nl',
+					'name' => 'Nederlands',
+					'flag' => '',
+				),
+			)
+		)
+	);
+
+	$got['list during'] = $case(
+		null,
+		function () use ( $another, $newer ) {
+			$another( $newer, 'multilify_languages' );
+			$another( '0' );
+		}
+	);
+
+	$another( $list, 'multilify_languages' );
+
+	$got['its own'] = $case( null );
+
+	return $got;
 }
 
 /**
@@ -595,6 +625,7 @@ $got = run( 'overtaken' );
 check( 'a flush another request has made since is not made again', array( false, '0' ) === $got['flushed since'], $got['flushed since'] );
 check( 'a flush asked for again since is left to a later request', array( false, 'newer' ) === $got['asked since'], $got['asked since'] );
 check( 'a flush asked for again during the flush stays asked for', array( true, 'newer' ) === $got['asked during'], $got['asked during'] );
+check( 'a list another request stored and flushed during the flush is asked for again', true === $got['list during'][0] && 1 === preg_match( '/^[0-9a-f-]{36}$/', (string) $got['list during'][1] ), $got['list during'] );
 check( 'a flush nobody else has touched is made and cleared', array( true, '0' ) === $got['its own'], $got['its own'] );
 
 // 2. A long path. 4096 is EP_PAGES, 64 is EP_ROOT: WordPress is not loaded here.
