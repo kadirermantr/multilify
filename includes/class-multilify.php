@@ -5425,16 +5425,17 @@ class Multilify {
 		 * Changes where one language points to another: the language switcher,
 		 * the alternates, the sitemaps, the redirect of a first visitor and the
 		 * canonical address of a view without a translation. An entry's own
-		 * permalink and canonical address stay the plugin's, and a request is
-		 * still matched, and an old or untranslated name redirected, by them,
-		 * so an address returned here has to answer by itself.
+		 * permalink, and its canonical address where it is translated, stay the
+		 * plugin's, and a request is still matched, and an old or untranslated
+		 * name redirected, by them, so an address returned here has to answer
+		 * by itself.
 		 *
 		 * @since 1.11.0
 		 *
 		 * @param string $url       Address.
 		 * @param string $lang_code Language code.
 		 * @param int    $post_id   Entry, or 0 for the language home. A page set as
-		 *                          the front page comes with its own ID.
+		 *                          the front page is also asked for by its own ID.
 		 */
 		$url = apply_filters( 'multilify_language_url', $own, $lang_code, $post instanceof WP_Post ? $post->ID : 0 );
 
