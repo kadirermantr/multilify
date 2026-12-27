@@ -3198,9 +3198,28 @@ class Multilify {
 	 * The flag is an autoloaded option that stays in place at 0 once used.
 	 * WordPress serves autoloaded options from memory, so checking it costs
 	 * nothing, where the transient this replaced cost every request a query.
+	 * Each ask stores a mark of its own, so the request that flushes can tell
+	 * the ask it read from one made since.
 	 */
 	public function request_rewrite_flush() {
-		update_option( 'multilify_flush_rewrite_rules', 1, true );
+		update_option( 'multilify_flush_rewrite_rules', wp_generate_uuid4(), true );
+	}
+
+	/**
+	 * Read the ask for a flush as the database holds it now.
+	 *
+	 * A request reads its options when it starts, and another request may
+	 * have flushed, or asked again, since.
+	 *
+	 * @return string The mark of the ask that is waiting, '0' or nothing when none is.
+	 */
+	private function waiting_flush() {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- The cache holds this request's own copy, which is what this read has to get past.
+		return (string) $wpdb->get_var(
+			$wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", 'multilify_flush_rewrite_rules' )
+		);
 	}
 
 	/**
@@ -3244,16 +3263,30 @@ class Multilify {
 	 * Flush the rewrite rules when a change has asked for it.
 	 */
 	public function maybe_flush_rewrite_rules() {
+		$asked = (string) get_option( 'multilify_flush_rewrite_rules' );
+
 		// A list or a default stored on init, after this request built its
 		// rules, was flushed with the rules of the one before it: the flush
 		// took the flag, and the new language answered 404 until another one.
 		// The flag stays, and the next request flushes rules of its own.
-		if ( $this->rules_outdated || ! get_option( 'multilify_flush_rewrite_rules' ) ) {
+		if ( $this->rules_outdated || ! $asked ) {
+			return;
+		}
+
+		// This request read the ask, and the list its rules are built from,
+		// when it started. Another request may have flushed since, or stored
+		// a newer list and asked again: these rules written over that list's
+		// would take its new language's addresses away.
+		if ( $this->waiting_flush() !== $asked ) {
 			return;
 		}
 
 		flush_rewrite_rules();
-		update_option( 'multilify_flush_rewrite_rules', 0, true );
+
+		// An ask made while the rules were being written is a later request's.
+		if ( $this->waiting_flush() === $asked ) {
+			update_option( 'multilify_flush_rewrite_rules', 0, true );
+		}
 	}
 
 	/**

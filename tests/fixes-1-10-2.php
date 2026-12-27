@@ -211,6 +211,77 @@ function step_stored( $args ) {
 }
 
 /**
+ * What a request does with a flush that another request has dealt with since.
+ *
+ * A request reads its options when it starts. The flag is written here past
+ * that copy, straight to the table, the way another request's write lands.
+ *
+ * @return array Whether each case flushed, and what the table holds after it.
+ */
+function step_overtaken() {
+	global $wpdb;
+
+	$plugin  = Multilify::get_instance();
+	$flushes = 0;
+	$during  = null;
+	$stored  = function () use ( $wpdb ) {
+		return $wpdb->get_var( "SELECT option_value FROM {$wpdb->options} WHERE option_name = 'multilify_flush_rewrite_rules'" );
+	};
+	$another = function ( $value ) use ( $wpdb ) {
+		$wpdb->update( $wpdb->options, array( 'option_value' => $value ), array( 'option_name' => 'multilify_flush_rewrite_rules' ) );
+	};
+
+	// WordPress passes the rules through this filter each time it builds them.
+	add_filter(
+		'rewrite_rules_array',
+		function ( $rules ) use ( &$flushes, &$during ) {
+			++$flushes;
+
+			if ( $during ) {
+				$during();
+			}
+
+			return $rules;
+		}
+	);
+
+	$case = function ( $before, $while = null ) use ( $plugin, $stored, &$flushes, &$during ) {
+		$plugin->request_rewrite_flush();
+
+		if ( $before ) {
+			$before();
+		}
+
+		$flushes = 0;
+		$during  = $while;
+		$plugin->maybe_flush_rewrite_rules();
+		$during = null;
+
+		return array( $flushes > 0, $stored() );
+	};
+
+	return array(
+		'flushed since' => $case(
+			function () use ( $another ) {
+				$another( '0' );
+			}
+		),
+		'asked since'   => $case(
+			function () use ( $another ) {
+				$another( 'newer' );
+			}
+		),
+		'asked during'  => $case(
+			null,
+			function () use ( $another ) {
+				$another( 'newer' );
+			}
+		),
+		'its own'       => $case( null ),
+	);
+}
+
+/**
  * Change the list in ways that do and do not concern the rules.
  *
  * @return array Whether each change asked for a flush, and the PHP notices raised.
@@ -516,6 +587,15 @@ foreach ( array(
 	check( 'language list, ' . $change . ': ' . ( $expected ? 'flush' : 'no flush' ), $expected === $got['asked'][ $change ], $got['asked'][ $change ] );
 }
 check( 'a malformed list raises no notice', array() === $got['notices'], $got['notices'] );
+
+// Two requests can be on their way at once. One that read the flag at its
+// start, and whose flush another request has dealt with since, wrote its own
+// rules over the newer ones and cleared an ask it had never seen.
+$got = run( 'overtaken' );
+check( 'a flush another request has made since is not made again', array( false, '0' ) === $got['flushed since'], $got['flushed since'] );
+check( 'a flush asked for again since is left to a later request', array( false, 'newer' ) === $got['asked since'], $got['asked since'] );
+check( 'a flush asked for again during the flush stays asked for', array( true, 'newer' ) === $got['asked during'], $got['asked during'] );
+check( 'a flush nobody else has touched is made and cleared', array( true, '0' ) === $got['its own'], $got['its own'] );
 
 // 2. A long path. 4096 is EP_PAGES, 64 is EP_ROOT: WordPress is not loaded here.
 $long = str_repeat( 'orders/', 1150 );
