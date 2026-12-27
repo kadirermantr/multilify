@@ -42,7 +42,7 @@ class Multilify_Abilities {
 		$this->plugin = $plugin;
 
 		// WordPress 5.8 to 6.8 have no Abilities API.
-		if ( ! function_exists( 'wp_register_ability' ) ) {
+		if ( ! function_exists( 'wp_register_ability' ) || ! function_exists( 'wp_register_ability_category' ) ) {
 			return;
 		}
 
