@@ -81,6 +81,13 @@ class Multilify {
 	private $rules_outdated = null;
 
 	/**
+	 * The languages and the default this request's rewrite rules were built from.
+	 *
+	 * @var array|null
+	 */
+	private $rules_built_from = null;
+
+	/**
 	 * Get singleton instance
 	 */
 	public static function get_instance() {
@@ -3515,7 +3522,8 @@ class Multilify {
 		$this->own_rules = $wp_rewrite instanceof WP_Rewrite ? array_diff_assoc( $wp_rewrite->extra_rules_top, $others ) : array();
 
 		// These rules are the current list's.
-		$this->rules_outdated = false;
+		$this->rules_outdated   = false;
+		$this->rules_built_from = array( $languages, $default );
 
 		// Add lang query var.
 		add_rewrite_tag( '%lang%', '([^&]+)' );
@@ -3604,19 +3612,19 @@ class Multilify {
 	}
 
 	/**
-	 * Read the languages and the default as the database holds them now.
+	 * Read the languages and the default as a request starting now would.
 	 *
-	 * @return string Both values as they are stored, to tell one moment from another.
+	 * This request's own copies are dropped first, so both come from the
+	 * database, through the same filters as the ones the rules were built from.
+	 *
+	 * @return array The list and the default.
 	 */
-	private function stored_languages() {
-		global $wpdb;
+	private function languages_now() {
+		foreach ( array( 'alloptions', 'notoptions', 'multilify_languages', 'multilify_default_language' ) as $key ) {
+			wp_cache_delete( $key, 'options' );
+		}
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- As in waiting_flush(): the cache holds this request's own copy.
-		$values = $wpdb->get_col(
-			$wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name IN ( %s, %s ) ORDER BY option_name", 'multilify_languages', 'multilify_default_language' )
-		);
-
-		return implode( "\n", $values );
+		return array( $this->get_languages(), $this->get_default_language() );
 	}
 
 	/**
@@ -3672,15 +3680,12 @@ class Multilify {
 
 		// This request read the ask, and the list its rules are built from,
 		// when it started. Another request may have flushed since, or stored
-		// a newer list and asked again: these rules written over that list's
-		// would take its new language's addresses away.
-		//
-		// The list is read before the ask. Read after it, a list another
-		// request stored and flushed between the two reads would be taken
-		// for the one these rules were built from.
-		$languages = $this->stored_languages();
-
-		if ( $this->waiting_flush() !== $asked ) {
+		// a newer list: these rules written over that list's would take its
+		// new language's addresses away. Holding the newest ask is no proof,
+		// since the first request after an update makes its own once its
+		// rules are built. So it flushes only while the list it built from
+		// is the one stored, and leaves the ask to the next request otherwise.
+		if ( $this->waiting_flush() !== $asked || $this->languages_now() !== $this->rules_built_from ) {
 			return;
 		}
 
@@ -3692,7 +3697,7 @@ class Multilify {
 		// A request held up here writes its rules after those of a list
 		// stored in the meantime, whose own flush has come and gone. Nothing
 		// is waiting by then, so it asks again.
-		if ( $this->stored_languages() !== $languages ) {
+		if ( $this->languages_now() !== $this->rules_built_from ) {
 			$this->request_rewrite_flush();
 		}
 	}
