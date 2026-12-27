@@ -49,7 +49,9 @@ function multilify_get_translation( $post_id, $field, $lang = '' ) {
  * Get the address of an entry, or of the page being served, in a language.
  *
  * Without an entry, call it from the wp action on, once WordPress knows which
- * page is being served.
+ * page is being served. That page is the same entry or archive in the
+ * language. A page with no counterpart there, such as a search or the second
+ * page of the blog, gets the language's home.
  *
  * @since 1.11.0
  *

@@ -1850,7 +1850,8 @@ class Multilify {
 			}
 
 			if ( 'slug' === $field ) {
-				$value = $this->prepare_translated_slug( $post_id, $lang, $fields[ $field ] );
+				$previous = $this->get_translation( $post_id, 'slug', $lang );
+				$value    = $this->prepare_translated_slug( $post_id, $lang, $fields[ $field ] );
 			} else {
 				// sanitize_text_field() is not used: it removed %50 from
 				// "%50 indirim", the way Turkish writes a percentage.
@@ -1866,6 +1867,10 @@ class Multilify {
 			// for a write that failed alike, so what is stored is compared.
 			if ( ( '' === trim( $value ) ? '' : $value ) !== $stored[ $field ] ) {
 				$failed[] = $field;
+			} elseif ( 'slug' === $field ) {
+				// Only now. Changed before the write, the old addresses moved for a
+				// slug WordPress did not store, and one of them stopped redirecting.
+				$this->keep_old_translated_slug( $post_id, $lang, $previous, $value );
 			}
 		}
 
@@ -1901,7 +1906,7 @@ class Multilify {
 	}
 
 	/**
-	 * Clean a translated slug, make it unique and keep the one it replaces.
+	 * Clean a translated slug and make it unique.
 	 *
 	 * @param int    $post_id Entry.
 	 * @param string $lang    Language code.
@@ -1910,12 +1915,22 @@ class Multilify {
 	 */
 	private function prepare_translated_slug( $post_id, $lang, $slug ) {
 		$new_slug = sanitize_title( $slug );
-		$old_key  = '_multilang_old_slug_' . $lang;
-		$previous = $this->get_translation( $post_id, 'slug', $lang );
+
+		return '' !== $new_slug ? $this->unique_translated_slug( $new_slug, $lang, $post_id ) : '';
+	}
+
+	/**
+	 * Keep the address a translation moved away from, once its new slug is stored.
+	 *
+	 * @param int    $post_id  Entry.
+	 * @param string $lang     Language code.
+	 * @param string $previous Slug the translation had.
+	 * @param string $new_slug Slug it has now, empty when it has none.
+	 */
+	private function keep_old_translated_slug( $post_id, $lang, $previous, $new_slug ) {
+		$old_key = '_multilang_old_slug_' . $lang;
 
 		if ( '' !== $new_slug ) {
-			$new_slug = $this->unique_translated_slug( $new_slug, $lang, $post_id );
-
 			// An old address taken back is the entry's own again.
 			delete_post_meta( $post_id, $old_key, $new_slug );
 		}
@@ -1927,8 +1942,6 @@ class Multilify {
 		if ( '' !== $previous && $previous !== $new_slug && 'publish' === get_post_status( $post_id ) && ! in_array( $previous, get_post_meta( $post_id, $old_key, false ), true ) ) {
 			add_post_meta( $post_id, $old_key, $previous );
 		}
-
-		return $new_slug;
 	}
 
 	/**

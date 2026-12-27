@@ -360,16 +360,18 @@ function step_translate( $args ) {
 		99
 	);
 
-	// A row WordPress does not write, the way a database that takes no writes leaves it.
+	// A row WordPress does not write or remove, the way a database that takes no writes leaves it.
 	if ( isset( $args['refuse'] ) ) {
-		add_filter(
-			'update_post_metadata',
-			function ( $check, $post_id, $key ) use ( $args ) {
-				return $args['refuse'] === $key ? false : $check;
-			},
-			10,
-			3
-		);
+		foreach ( array( 'update_post_metadata', 'delete_post_metadata' ) as $hook ) {
+			add_filter(
+				$hook,
+				function ( $check, $post_id, $key ) use ( $args ) {
+					return $args['refuse'] === $key ? false : $check;
+				},
+				10,
+				3
+			);
+		}
 	}
 
 	foreach ( $args['calls'] as $call ) {
@@ -783,6 +785,22 @@ check( 'a field that was not stored: "not_saved", and the error names it', 'not_
 check( 'and says what is stored now', array( 'title' => 'Halb', 'content' => '' ) === $half['data']['stored'] && array( 'Halb' ) === values( $half['after'], '_multilang_title_de' ) && array() === values( $half['after'], '_multilang_content_de' ), $half );
 check( 'the field that was stored still fires the action', 1 === count( $half['fired'] ) && array( 'title' => 'Halb', 'content' => '' ) === $half['fired'][0][2], $half['fired'] );
 check( 'a removal WordPress carries out is no error', array( 'title' => '' ) === $undo['result'] && array() === values( $undo['after'], '_multilang_title_de' ), $undo );
+
+// A removal WordPress does not carry out.
+list( $kept ) = run( 'translate', array( 'user' => $admin, 'refuse' => '_multilang_title_tr', 'calls' => array( array( $entry, 'tr', array( 'title' => '' ) ) ) ) );
+check( 'a field that was not removed: "not_saved", named, with what is still stored', 'not_saved' === $kept['result'] && array( 'title' ) === $kept['data']['failed'] && array( 'title' => $typed['title'] ) === $kept['data']['stored'] && $kept['before'] === $kept['after'], $kept );
+
+// A slug WordPress does not store moves no old address. The entry lives at rihtim, and liman-yazisi redirects there.
+list( $back ) = run( 'translate', array( 'user' => $admin, 'refuse' => '_multilang_slug_tr', 'calls' => array( array( $entry, 'tr', array( 'slug' => 'liman-yazisi' ) ) ) ) );
+check( 'a slug that was not stored: "not_saved", and the entry keeps the slug it had', 'not_saved' === $back['result'] && array( 'slug' ) === $back['data']['failed'] && array( 'slug' => 'rihtim' ) === $back['data']['stored'], $back );
+check( 'and its old addresses stay as they were', $back['before'] === $back['after'] && array( 'liman-yazisi' ) === values( $back['after'], '_multilang_old_slug_tr' ), $back );
+$got = run( 'page', array( 'uri' => '/tr/liman-yazisi/', 'entry' => $entry ) );
+check( 'so the old address still redirects', '/tr/rihtim/' === substr( (string) $got['redirect'], -11 ), $got );
+
+// Stored, the same change takes the old address back and keeps the one it left. The second call puts the slug back.
+list( $back, $again ) = run( 'translate', array( 'user' => $admin, 'calls' => array( array( $entry, 'tr', array( 'slug' => 'liman-yazisi' ) ), array( $entry, 'tr', array( 'slug' => 'rihtim' ) ) ) ) );
+check( 'an old address taken back is the entry\'s own again, and the one it left is kept', array( 'slug' => 'liman-yazisi' ) === $back['result'] && array( 'rihtim' ) === values( $back['after'], '_multilang_old_slug_tr' ), $back );
+check( 'and so the other way round', array( 'slug' => 'rihtim' ) === $again['result'] && array( 'liman-yazisi' ) === values( $again['after'], '_multilang_old_slug_tr' ), $again );
 
 // 4. The editor's form goes through the gate, each language behind its own nonce.
 $box = array( 'multilang_title_de' => $raw['title'], 'multilang_content_de' => $raw['content'], 'multilang_excerpt_de' => $raw['excerpt'], 'multilang_slug_de' => $raw['slug'], 'multilang_title_tr' => 'Unsigned' );
