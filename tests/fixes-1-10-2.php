@@ -452,7 +452,9 @@ $got = run( 'rules' );
 check( 'the stored rules hold the new language', $got > 0, $got );
 
 // The same list written on init, after the plugin built the rules of that
-// request: its own flush wrote the rules of the list before, and took the flag.
+// request: its own flush wrote the rules of the list before, and took the
+// flag. The flush now waits for the next request, which builds the rules of
+// the new list on init, in their turn among the rules of everyone else.
 $late = array_merge(
 	$state['languages'],
 	array(
@@ -469,12 +471,16 @@ $late = array_merge(
 	)
 );
 $got  = run( 'request', array( 'late' => $late ) );
-check( 'a list stored on init, after the rules were built, is flushed in that request', false === $got, $got );
+check( 'a list stored on init, after the rules were built, leaves the flush waiting', true === $got, $got );
+// Every step loads WordPress, so the one after it is that next request.
+$got = run( 'request' );
+check( 'the next request flushes', false === $got, $got );
 $got = run( 'rules', array( 'code' => 'pt' ) );
 check( 'and the stored rules hold its new language', $got > 0, $got );
 
-// The flush of a changed list rebuilds the plugin's rules and nobody else's.
-// Every rule with lang= in its query went, whichever side registered first.
+// Building the rules takes out the plugin's own and nobody else's. Every rule
+// with lang= in its query went, and a flush then stored the rules without a
+// theme's that was registered before the plugin's.
 $theme = array( '^theme-early/?$', '^theme-late/?$' );
 $got   = run(
 	'request',
@@ -483,15 +489,17 @@ $got   = run(
 		'theme' => true,
 	)
 );
-check( 'a list stored beside a theme\'s rules is flushed in that request', false === $got, $got );
+check( 'a list stored beside a theme\'s rules leaves the flush waiting', true === $got, $got );
+$got = run( 'request', array( 'theme' => true ) );
+check( 'and the next request flushes', false === $got, $got );
 $got = run( 'stored', array( 'patterns' => $theme ) );
 check( 'the flush keeps a theme\'s rules that carry lang=', $theme === $got, $got );
 $got = run( 'rules', array( 'code' => 'pt' ) );
 check( 'and drops the rules of the language taken off the list', 0 === $got, $got );
 $got = run( 'rules' );
 check( 'and keeps the rules of the one still on it', $got > 0, $got );
-// The first rule that matches decides a request, so the plugin's rules keep
-// their turn: after a rule registered before them, ahead of one registered after.
+// The first rule that matches decides a request, so the plugin's rules stand
+// in their turn: after a rule registered before them, ahead of one registered after.
 $got = run( 'order', array( 'code' => 'it' ) );
 check( 'and leaves the plugin\'s rules between the theme\'s two', is_int( $got['early'] ) && is_int( $got['first'] ) && is_int( $got['late'] ) && $got['early'] < $got['first'] && $got['last'] < $got['late'], $got );
 

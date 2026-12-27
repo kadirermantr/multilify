@@ -65,6 +65,15 @@ class Multilify {
 	private $own_rules = array();
 
 	/**
+	 * Whether the languages changed after this request built its rewrite rules.
+	 *
+	 * Null until the rules are built.
+	 *
+	 * @var bool|null
+	 */
+	private $rules_outdated = null;
+
+	/**
 	 * Get singleton instance
 	 */
 	public static function get_instance() {
@@ -129,8 +138,8 @@ class Multilify {
 		add_action( 'wp_loaded', array( $this, 'maybe_flush_rewrite_rules' ) );
 		// Every language but the default has rules, so they change with it, also
 		// when a default is stored for the first time.
-		add_action( 'add_option_multilify_default_language', array( $this, 'request_rewrite_flush' ) );
-		add_action( 'update_option_multilify_default_language', array( $this, 'request_rewrite_flush' ) );
+		add_action( 'add_option_multilify_default_language', array( $this, 'flush_for_changed_languages' ), 10, 0 );
+		add_action( 'update_option_multilify_default_language', array( $this, 'flush_for_changed_languages' ), 10, 0 );
 		// And with the list itself. The settings screen asks for a flush, but a
 		// language added with update_option() or WP-CLI answered 404 without one.
 		add_action( 'add_option_multilify_languages', array( $this, 'flush_for_changed_language_codes' ), 10, 2 );
@@ -2965,14 +2974,6 @@ class Multilify {
 		$default       = $this->get_default_language();
 		$comments_base = $wp_rewrite instanceof WP_Rewrite && $wp_rewrite->comments_base ? preg_quote( $wp_rewrite->comments_base, '#' ) : 'comments';
 
-		// Where the rules of an earlier call stand among the top rules, for this
-		// call to put its own back there.
-		$place = false;
-
-		if ( $this->own_rules && $wp_rewrite instanceof WP_Rewrite ) {
-			$place = array_search( array_key_first( $this->own_rules ), array_keys( $wp_rewrite->extra_rules_top ), true );
-		}
-
 		// Rules from an earlier call, on another site of a network for one,
 		// would otherwise be written into this site's stored rules.
 		$this->remove_rewrite_rules();
@@ -3155,13 +3156,8 @@ class Multilify {
 		// again: a theme's rule may carry lang= as well.
 		$this->own_rules = $wp_rewrite instanceof WP_Rewrite ? array_diff_assoc( $wp_rewrite->extra_rules_top, $others ) : array();
 
-		// Registered a second time the rules go to the end, behind a rule another
-		// plugin added after the first time, and the first rule that matches
-		// decides a request: an address would change hands with the flush.
-		if ( false !== $place && $place < count( $others ) ) {
-			$kept                        = array_diff_key( $others, $this->own_rules );
-			$wp_rewrite->extra_rules_top = array_slice( $kept, 0, $place, true ) + $this->own_rules + $kept;
-		}
+		// These rules are the current list's.
+		$this->rules_outdated = false;
 
 		// Add lang query var.
 		add_rewrite_tag( '%lang%', '([^&]+)' );
@@ -3222,22 +3218,42 @@ class Multilify {
 		$new_codes = is_array( $value ) ? array_column( $value, 'code' ) : array();
 
 		if ( $old_codes !== $new_codes ) {
-			$this->request_rewrite_flush();
+			$this->flush_for_changed_languages();
 		}
+	}
+
+	/**
+	 * Ask for new rewrite rules after the list of languages or the default changed.
+	 *
+	 * Rules this request has already built are the ones of the list before.
+	 * They are not registered a second time: the plugin's rules would lose
+	 * their turn among the rules of others, or take back a pattern a theme
+	 * registered since, and the first rule that matches decides a request.
+	 * The flush waits for the next request, which builds the rules on init
+	 * like any other.
+	 */
+	public function flush_for_changed_languages() {
+		if ( false === $this->rules_outdated ) {
+			$this->rules_outdated = true;
+		}
+
+		$this->request_rewrite_flush();
 	}
 
 	/**
 	 * Flush the rewrite rules when a change has asked for it.
 	 */
 	public function maybe_flush_rewrite_rules() {
-		if ( get_option( 'multilify_flush_rewrite_rules' ) ) {
-			// A list or a default stored on init, after this request built its
-			// rules, would be flushed with the rules of the one before it, and
-			// the new language would answer 404 until another flush.
-			$this->setup_rewrite_rules();
-			flush_rewrite_rules();
-			update_option( 'multilify_flush_rewrite_rules', 0, true );
+		// A list or a default stored on init, after this request built its
+		// rules, was flushed with the rules of the one before it: the flush
+		// took the flag, and the new language answered 404 until another one.
+		// The flag stays, and the next request flushes rules of its own.
+		if ( $this->rules_outdated || ! get_option( 'multilify_flush_rewrite_rules' ) ) {
+			return;
 		}
+
+		flush_rewrite_rules();
+		update_option( 'multilify_flush_rewrite_rules', 0, true );
 	}
 
 	/**
