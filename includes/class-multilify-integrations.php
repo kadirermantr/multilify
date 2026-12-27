@@ -147,9 +147,12 @@ class Multilify_Integrations {
 			$tail = ltrim( substr( $url, strlen( $home ) ), '/' );
 
 			if ( '' === $tail || 1 === preg_match( '#^page/\d+/?$#', $tail ) ) {
-				// A static front page nobody translated is the default home, as for any entry.
-				$target = ( $post instanceof WP_Post && ! $this->plugin->has_translated_text( $post->ID, $lang ) ) ? $this->plugin->get_default_language() : $lang;
-				$moved  = $this->plugin->get_language_url( $target );
+				// A static front page nobody translated is the default home, as for
+				// any entry, and that is an address a filter may move. A home that
+				// has its own text keeps the plugin's address, as an entry does.
+				$moved = ( $post instanceof WP_Post && ! $this->plugin->has_translated_text( $post->ID, $lang ) )
+					? $this->plugin->get_language_url( $this->plugin->get_default_language() )
+					: $this->plugin->get_unfiltered_language_url( $lang );
 
 				return $this->plugin->append_to_url( $moved, $tail );
 			}

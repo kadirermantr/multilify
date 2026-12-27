@@ -71,7 +71,7 @@ function multilify_get_language_url( $lang, $post_id = 0 ) {
  * @param int    $post_id Entry of a translated type.
  * @param string $lang    Code of a configured language.
  * @param array  $fields  Any of title, content, excerpt and slug, as raw, unslashed strings. A blank one removes that part of the translation.
- * @return array|WP_Error What is stored now for each field given, or the reason nothing was written.
+ * @return array|WP_Error What is stored now for each field given, or the reason nothing was written. A field WordPress did not store gives the error not_saved, with the fields under failed in its data.
  */
 function multilify_set_translation( $post_id, $lang, array $fields ) {
 	return multilify()->set_translation( $post_id, $lang, $fields );

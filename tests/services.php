@@ -39,6 +39,13 @@ if ( '' !== $step ) {
 	$_SERVER['PHP_SELF']        = '/index.php';
 	$_SERVER['REQUEST_URI']     = isset( $args['uri'] ) ? $args['uri'] : '/';
 
+	// Named apart, as a server hands the query over apart from the path.
+	if ( isset( $args['query'] ) ) {
+		$_SERVER['QUERY_STRING'] = $args['query'];
+		$_SERVER['REQUEST_URI'] .= '?' . $args['query'];
+		parse_str( $args['query'], $_GET );
+	}
+
 	if ( isset( $args['accept'] ) ) {
 		$_SERVER['HTTP_ACCEPT_LANGUAGE'] = $args['accept'];
 	}
@@ -81,6 +88,7 @@ function snapshot() {
 		'languages' => get_option( 'multilify_languages' ),
 		'default'   => get_option( 'multilify_default_language' ),
 		'redirect'  => get_option( 'multilify_browser_redirect', 'absent' ),
+		'keep'      => get_option( 'multilify_keep_data', 'absent' ),
 		// An ask for a flush stores a mark of its own each time: 1 says one is waiting.
 		'flush'     => (int) (bool) get_option( 'multilify_flush_rewrite_rules' ),
 		'cache'     => wp_cache_get( 'last_changed', 'multilify' ),
@@ -97,7 +105,24 @@ function start_over( $default = 'en' ) {
 	update_option( 'multilify_languages', base_languages() );
 	update_option( 'multilify_browser_redirect', '1' );
 	update_option( 'multilify_flush_rewrite_rules', 0 );
+	delete_option( 'multilify_keep_data' );
 	wp_cache_set( 'last_changed', 'before', 'multilify' );
+}
+
+/**
+ * Have WordPress leave an option as it is, the way a database that takes no writes does.
+ *
+ * @param string $option Option name.
+ */
+function refuse_option( $option ) {
+	add_filter(
+		'pre_update_option_' . $option,
+		function ( $value, $old ) {
+			return $old;
+		},
+		10,
+		2
+	);
 }
 
 /**
@@ -120,7 +145,7 @@ function translation_rows( $post_id ) {
 function step_setup() {
 	$state = array();
 
-	foreach ( array( 'multilify_languages', 'multilify_default_language', 'multilify_browser_redirect' ) as $option ) {
+	foreach ( array( 'multilify_languages', 'multilify_default_language', 'multilify_browser_redirect', 'multilify_keep_data' ) as $option ) {
 		$state['options'][ $option ] = get_option( $option );
 	}
 
@@ -204,7 +229,7 @@ function step_flush() {
 /**
  * Call each service once per case, each from the same starting list.
  *
- * @param array $args Cases: name => default language, method and its arguments.
+ * @param array $args Cases: name => default language, method and its arguments. With refuse, an option WordPress does not write.
  * @return array Result, error key and message, and the options before and after.
  */
 function step_services( $args ) {
@@ -212,6 +237,10 @@ function step_services( $args ) {
 
 	foreach ( $args['cases'] as $name => $case ) {
 		start_over( $case[0] );
+
+		if ( isset( $args['refuse'] ) ) {
+			refuse_option( $args['refuse'] );
+		}
 
 		$before       = snapshot();
 		$result       = call_user_func_array( array( multilify(), $case[1] ), $case[2] );
@@ -263,6 +292,10 @@ function step_default_in_use() {
 function step_form( $args ) {
 	start_over( isset( $args['default'] ) ? $args['default'] : 'en' );
 	wp_set_current_user( $args['user'] );
+
+	if ( isset( $args['refuse'] ) ) {
+		refuse_option( $args['refuse'] );
+	}
 
 	$before = snapshot();
 
@@ -327,12 +360,25 @@ function step_translate( $args ) {
 		99
 	);
 
+	// A row WordPress does not write, the way a database that takes no writes leaves it.
+	if ( isset( $args['refuse'] ) ) {
+		add_filter(
+			'update_post_metadata',
+			function ( $check, $post_id, $key ) use ( $args ) {
+				return $args['refuse'] === $key ? false : $check;
+			},
+			10,
+			3
+		);
+	}
+
 	foreach ( $args['calls'] as $call ) {
 		$fired  = array();
 		$before = translation_rows( $call[0] );
 		$result = multilify_set_translation( $call[0], $call[1], $call[2] );
 		$got[]  = array(
 			'result' => is_wp_error( $result ) ? $result->get_error_code() : $result,
+			'data'   => is_wp_error( $result ) ? $result->get_error_data() : null,
 			'fired'  => $fired,
 			'before' => $before,
 			'after'  => translation_rows( $call[0] ),
@@ -383,9 +429,11 @@ function step_page( $args ) {
 					'root'       => home_url( '/' ),
 					'root query' => home_url( '/' ) . '?lang=' . $lang,
 					'root path'  => '/?lang=' . $lang,
+					'fragment'   => $url . '#start',
 					'nothing'    => null,
 					'blank'      => ' ',
 					'list'       => array( $url ),
+					'script'     => 'javascript:alert(1)',
 				);
 
 				return $changed[ $args['filter'] ];
@@ -441,6 +489,23 @@ function step_page( $args ) {
 		'switcher'  => array_map( 'html_entity_decode', $links[1] ),
 		'hreflang'  => $alternates[1] ? array_combine( $alternates[1], array_map( 'html_entity_decode', $alternates[2] ) ) : array(),
 		'home'      => home_url(),
+		// What an SEO plugin's canonical of the home becomes. No such plugin runs here, so the bridge is built by hand.
+		'bridge'    => ( new Multilify_Integrations( multilify() ) )->fix_url( home_url( '/' ) ),
+	);
+}
+
+/**
+ * Add each tail to its address.
+ *
+ * @param array $args Pairs of an address and a tail.
+ * @return array The joined addresses, in the same order.
+ */
+function step_append( $args ) {
+	return array_map(
+		function ( $pair ) {
+			return multilify()->append_to_url( $pair[0], $pair[1] );
+		},
+		$args['pairs']
 	);
 }
 
@@ -573,6 +638,27 @@ foreach ( $cases as $name => $case ) {
 check( 'set default: stored', 'de' === $got['set default']['after']['default'], $got['set default'] );
 check( 'turn the redirect off: stored', '0' === $got['turn the redirect off']['after']['redirect'], $got['turn the redirect off'] );
 
+// A write WordPress does not store is an error, and nothing else happens. Each case ends with the option refused.
+$refused = array(
+	'add'                   => array( 'en', 'add_language', array( array( 'code' => 'fr' ) ), 'multilify_languages' ),
+	'update'                => array( 'en', 'update_language', array( 'tr', array( 'name' => 'Turkish' ) ), 'multilify_languages' ),
+	'delete'                => array( 'en', 'delete_language', array( 'tr' ), 'multilify_languages' ),
+	'set default'           => array( 'en', 'set_default_language', array( 'de' ), 'multilify_default_language' ),
+	'turn the redirect off' => array( 'en', 'set_browser_redirect', array( false ), 'multilify_browser_redirect' ),
+	'keep the data'         => array( 'en', 'set_keep_data', array( true ), 'multilify_keep_data' ),
+);
+
+foreach ( $refused as $name => $case ) {
+	$got = run( 'services', array( 'cases' => array( $name => $case ), 'refuse' => $case[3] ) );
+	$one = $got[ $name ];
+
+	check( $name . ', not stored: "not_saved", nothing written, no flush, cache kept', 'not_saved' === $one['result'] && $one['before'] === $one['after'], $one );
+	$messages['not_saved'] = $one['message'];
+}
+
+$got = run( 'services', array( 'cases' => array( 'keep' => array( 'en', 'set_keep_data', array( true ) ) ) ) );
+check( 'keep the data: true, stored', true === $got['keep']['result'] && 'absent' === $got['keep']['before']['keep'] && '1' === $got['keep']['after']['keep'], $got );
+
 // default_in_use needs a default whose code the site already uses: a page named de.
 $got = run( 'default_in_use' );
 check( 'set default away from a code in use: default_in_use, nothing written', 'default_in_use' === $got['result'] && $got['before'] === $got['after'], $got );
@@ -607,6 +693,8 @@ foreach ( array(
 	'set default to a missing one'    => array( 'set_default', array( 'default_language' => 'fr' ), 'not_found' ),
 	'settings, off'                   => array( 'save_settings', array(), 'updated' ),
 	'settings, on as it was'          => array( 'save_settings', array( 'browser_redirect' => '1' ), '' ),
+	'keep the data'                   => array( 'save_keep_data', array( 'keep_data' => '1' ), 'updated' ),
+	'keep the data, off as it was'    => array( 'save_keep_data', array(), '' ),
 	'an unknown action'               => array( 'nothing', array(), 'updated' ),
 ) as $name => $case ) {
 	$got    = run( 'form', array( 'user' => $admin, 'fields' => array( 'multilify_action' => $case[0] ) + $case[1] ) );
@@ -631,6 +719,11 @@ $got  = run( 'form', array( 'user' => $state['author'], 'fields' => $post ) );
 check( 'form, an author is ignored', 'none' === $got['redirect'] && $got['before'] === $got['after'], $got );
 $got = run( 'form', array( 'user' => $admin, 'fields' => $post, 'nonce' => 'wrong' ) );
 check( 'form, a wrong nonce is refused', 'died' === $got['redirect'] && $got['before'] === $got['after'], $got );
+
+// Deleting the plugin acts on what is stored, so a choice WordPress did not store is never confirmed.
+$post = array( 'multilify_action' => 'save_keep_data', 'keep_data' => '1' );
+$got  = run( 'form', array( 'user' => $admin, 'fields' => $post, 'refuse' => 'multilify_keep_data' ) );
+check( 'form, keep the data when it is not stored: an error and no confirmation', '&multilify_error=not_saved' === substr( $got['redirect'], -26 ) && false === strpos( $got['redirect'], 'multilify_updated' ) && 'absent' === $got['after']['keep'], $got );
 
 // 3. The gate for a translation. The pages requested from here on need the rules of the starting list.
 run( 'flush' );
@@ -681,6 +774,16 @@ foreach ( array_keys( $calls ) as $index => $name ) {
 	check( $name . ': ' . json_encode( $calls[ $name ][3] ) . ', nothing written, no action', $calls[ $name ][3] === $got[ $index ]['result'] && array() === $got[ $index ]['fired'] && $got[ $index ]['before'] === $got[ $index ]['after'], $got[ $index ] );
 }
 
+// A field WordPress does not store, beside one it does. The second call takes the title away again.
+$calls = array( array( $entry, 'de', array( 'title' => 'Halb', 'content' => 'Nie gespeichert' ) ), array( $entry, 'de', array( 'title' => '' ) ) );
+
+list( $half, $undo ) = run( 'translate', array( 'user' => $admin, 'refuse' => '_multilang_content_de', 'calls' => $calls ) );
+
+check( 'a field that was not stored: "not_saved", and the error names it', 'not_saved' === $half['result'] && array( 'content' ) === $half['data']['failed'], $half );
+check( 'and says what is stored now', array( 'title' => 'Halb', 'content' => '' ) === $half['data']['stored'] && array( 'Halb' ) === values( $half['after'], '_multilang_title_de' ) && array() === values( $half['after'], '_multilang_content_de' ), $half );
+check( 'the field that was stored still fires the action', 1 === count( $half['fired'] ) && array( 'title' => 'Halb', 'content' => '' ) === $half['fired'][0][2], $half['fired'] );
+check( 'a removal WordPress carries out is no error', array( 'title' => '' ) === $undo['result'] && array() === values( $undo['after'], '_multilang_title_de' ), $undo );
+
 // 4. The editor's form goes through the gate, each language behind its own nonce.
 $box = array( 'multilang_title_de' => $raw['title'], 'multilang_content_de' => $raw['content'], 'multilang_excerpt_de' => $raw['excerpt'], 'multilang_slug_de' => $raw['slug'], 'multilang_title_tr' => 'Unsigned' );
 $got = run( 'meta_box', array( 'user' => $admin, 'entry' => $entry, 'fields' => $box, 'nonces' => array( 'de' ) ) );
@@ -727,7 +830,7 @@ foreach ( array( 'host', 'query', 'root', 'root query', 'root path' ) as $filter
 }
 
 // A callback that returns nothing, or something that is no address.
-foreach ( array( 'nothing', 'blank', 'list' ) as $filter ) {
+foreach ( array( 'nothing', 'blank', 'list', 'script' ) as $filter ) {
 	$got = run( 'page', array( 'uri' => '/tr/rihtim/', 'entry' => $entry, 'filter' => $filter ) );
 	check( 'filter ' . $filter . ': the switcher and the function keep the plugin\'s own addresses', '' === $got['redirect'] && array_values( $own ) === $got['switcher'] && $own['tr'] === $got['entry'], $got );
 	$got = run( 'page', array( 'uri' => '/', 'entry' => $entry, 'filter' => $filter, 'accept' => 'tr' ) );
@@ -736,5 +839,40 @@ foreach ( array( 'nothing', 'blank', 'list' ) as $filter ) {
 
 $got = run( 'page', array( 'uri' => '/de/services-other/2/', 'entry' => $state['other'], 'filter' => 'query' ) );
 check( 'a filtered canonical keeps the page number before its query', $home . '/services-other/2/?from=en' === $got['canonical'], $got );
+
+// A query goes before a fragment, whichever side brings which. Each case: address, tail, result.
+$got = run( 'page', array( 'uri' => '/', 'query' => 'utm_source=x', 'entry' => $entry, 'filter' => 'fragment', 'accept' => 'tr' ) );
+check( 'a first visitor\'s query goes before the fragment of a filtered address', $home . '/tr/?utm_source=x#start' === $got['redirect'], $got );
+
+$pairs = array(
+	array( 'https://example.com/de/', '?a=1', 'https://example.com/de/?a=1' ),
+	array( 'https://example.com/de/?b=2', '?a=1', 'https://example.com/de/?b=2&a=1' ),
+	array( 'https://example.com/de/#start', '?a=1', 'https://example.com/de/?a=1#start' ),
+	array( 'https://example.com/de/?b=2#start', '?a=1', 'https://example.com/de/?b=2&a=1#start' ),
+	array( 'https://example.com/de/#/route?x=1', '?a=1', 'https://example.com/de/?a=1#/route?x=1' ),
+	array( 'https://example.com/de', 'page/2/', 'https://example.com/de/page/2/' ),
+	array( 'https://example.com/de/?b=2#start', 'page/2/', 'https://example.com/de/page/2/?b=2#start' ),
+	array( 'https://example.com/entry/?b=2', '2/?a=1', 'https://example.com/entry/2/?b=2&a=1' ),
+	array( 'https://example.com/entry/#start', 'comment-page-2/#comments', 'https://example.com/entry/comment-page-2/#comments' ),
+	array( 'https://example.com/entry/#start', '#comments', 'https://example.com/entry/#comments' ),
+	array( 'https://example.com/entry/', '&cpage=2', 'https://example.com/entry/?cpage=2' ),
+	array( '/de/hafen', '2/', '/de/hafen/2/' ),
+	array( 'https://example.com/de/', '', 'https://example.com/de/' ),
+);
+$got   = run( 'append', array( 'pairs' => $pairs ) );
+
+foreach ( $pairs as $index => $pair ) {
+	check( 'append ' . json_encode( $pair[1] ) . ' to ' . $pair[0], $pair[2] === $got[ $index ], $got[ $index ] );
+}
+
+// What an SEO plugin's canonical of the home becomes, under a filter that moves every address to another host.
+$got = run( 'page', array( 'uri' => '/tr/', 'entry' => $entry, 'filter' => 'host' ) );
+check( 'bridge: the home of a language keeps the plugin\'s address', $home . '/tr/' === $got['bridge'], $got['bridge'] );
+$got = run( 'page', array( 'uri' => '/tr/', 'entry' => $entry, 'filter' => 'host', 'front' => $state['page'] ) );
+check( 'bridge: a front page nobody translated points at the filtered default home', 'https://en.example.com/0/' === $got['bridge'], $got['bridge'] );
+run( 'translate', array( 'user' => $admin, 'calls' => array( array( $state['page'], 'tr', array( 'title' => 'Ana sayfa' ) ) ) ) );
+$got = run( 'page', array( 'uri' => '/tr/', 'entry' => $entry, 'filter' => 'host', 'front' => $state['page'] ) );
+check( 'bridge: a translated front page keeps the plugin\'s address', $home . '/tr/' === $got['bridge'], $got['bridge'] );
+run( 'translate', array( 'user' => $admin, 'calls' => array( array( $state['page'], 'tr', array( 'title' => '' ) ) ) ) );
 
 exit( $failed ? 1 : 0 );

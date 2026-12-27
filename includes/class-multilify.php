@@ -847,7 +847,11 @@ class Multilify {
 
 		// A blank field means the site's own, so it is not stored at all.
 		$languages[] = array_merge( $new_lang, array_filter( $this->clean_site_identity( $language ), 'strlen' ) );
-		update_option( 'multilify_languages', $languages );
+
+		if ( ! $this->store_option( 'multilify_languages', $languages ) ) {
+			return $this->language_error( 'not_saved' );
+		}
+
 		$this->request_rewrite_flush();
 		$this->forget_cached();
 
@@ -916,7 +920,10 @@ class Multilify {
 
 		if ( $changed ) {
 			$languages[ $at ] = $edited;
-			update_option( 'multilify_languages', $languages );
+
+			if ( ! $this->store_option( 'multilify_languages', $languages ) ) {
+				return $this->language_error( 'not_saved' );
+			}
 		}
 
 		$this->forget_cached();
@@ -953,7 +960,11 @@ class Multilify {
 				return $lang['code'] !== $code;
 			}
 		);
-		update_option( 'multilify_languages', array_values( $languages ) );
+
+		if ( ! $this->store_option( 'multilify_languages', array_values( $languages ) ) ) {
+			return $this->language_error( 'not_saved' );
+		}
+
 		$this->request_rewrite_flush();
 		// Completion figures, sitemaps and routes all depend on the language
 		// list, and a language that comes back must not inherit what it had.
@@ -992,7 +1003,10 @@ class Multilify {
 
 		// Written even when it is the default already: a site from before 1.10.0
 		// may have none stored, and get_default_language() only assumes one.
-		update_option( 'multilify_default_language', $code );
+		if ( ! $this->store_option( 'multilify_default_language', $code ) ) {
+			return $this->language_error( 'not_saved' );
+		}
+
 		$this->forget_cached();
 
 		return $current !== $code;
@@ -1006,14 +1020,14 @@ class Multilify {
 	 * @since 1.11.0
 	 *
 	 * @param bool $on Whether the site root redirects.
-	 * @return bool True when the setting changed, false otherwise.
+	 * @return bool|WP_Error True when the setting changed, false when it was that way already, else the reason it was not saved.
 	 */
 	public function set_browser_redirect( $on ) {
 		$redirect_on = $on ? '1' : '0';
 		$changed     = ( get_option( 'multilify_browser_redirect', '1' ) !== $redirect_on );
 
-		if ( $changed ) {
-			update_option( 'multilify_browser_redirect', $redirect_on, true );
+		if ( $changed && ! $this->store_option( 'multilify_browser_redirect', $redirect_on, true ) ) {
+			return $this->language_error( 'not_saved' );
 		}
 
 		$this->forget_cached();
@@ -1029,15 +1043,16 @@ class Multilify {
 	 * @since 1.11.0
 	 *
 	 * @param bool $on Whether deleting the plugin leaves its data in the database.
-	 * @return bool True when the setting changed, false otherwise.
+	 * @return bool|WP_Error True when the setting changed, false when it was that way already, else the reason it was not saved.
 	 */
 	public function set_keep_data( $on ) {
 		$keep    = $on ? '1' : '0';
 		$changed = ( get_option( 'multilify_keep_data', '0' ) !== $keep );
 
-		if ( $changed ) {
-			// Not autoloaded: no page of the site reads it.
-			update_option( 'multilify_keep_data', $keep, false );
+		// Not autoloaded: no page of the site reads it. Deleting the plugin acts
+		// on what is stored, so a choice that was not stored is never confirmed.
+		if ( $changed && ! $this->store_option( 'multilify_keep_data', $keep, false ) ) {
+			return $this->language_error( 'not_saved' );
 		}
 
 		return $changed;
@@ -1070,13 +1085,30 @@ class Multilify {
 	}
 
 	/**
-	 * Build the error a language service returns.
+	 * Build the error a language or settings service returns.
 	 *
 	 * @param string $key Error key.
 	 * @return WP_Error The key as its code, with the sentence the settings screen shows for it.
 	 */
 	private function language_error( $key ) {
 		return new WP_Error( $key, $this->get_error_message( $key ) );
+	}
+
+	/**
+	 * Write an option and tell whether the site holds that value now.
+	 *
+	 * WordPress answers false from update_option() for a value stored that way
+	 * already and for a write that failed alike, so what is stored is read back.
+	 *
+	 * @param string    $option   Option name.
+	 * @param mixed     $value    Value to store.
+	 * @param bool|null $autoload Optional. Whether WordPress loads it on every request. Default null, which leaves that to WordPress.
+	 * @return bool Whether the option holds the value.
+	 */
+	private function store_option( $option, $value, $autoload = null ) {
+		update_option( $option, $value, $autoload );
+
+		return get_option( $option ) === $value;
 	}
 
 	/**
@@ -1772,14 +1804,16 @@ class Multilify {
 	 * write unfiltered HTML, on the command line too, markup is filtered. The
 	 * caller checks who may edit the entry.
 	 *
-	 * Nothing is written when any part of the call is refused.
+	 * Nothing is written when any part of the call is refused. A field WordPress
+	 * did not store is another matter: the error is not_saved, and its data names
+	 * the fields under failed and what is stored now under stored.
 	 *
 	 * @since 1.11.0
 	 *
 	 * @param int    $post_id Entry of a translated type.
 	 * @param string $lang    Code of a configured language.
 	 * @param array  $fields  Any of title, content, excerpt and slug, as raw, unslashed strings. A blank one removes that part of the translation.
-	 * @return array|WP_Error What is stored now for each field given, an empty string for a removed one, or the reason nothing was written.
+	 * @return array|WP_Error What is stored now for each field given, an empty string for a removed one, or the reason nothing was written, or the fields that were not stored.
 	 */
 	public function set_translation( $post_id, $lang, array $fields ) {
 		// The messages below name a caller's mistake and no visitor or editor
@@ -1806,6 +1840,7 @@ class Multilify {
 		}
 
 		$stored  = array();
+		$failed  = array();
 		$written = false;
 
 		// In the class's order, not the caller's, so every caller sets off the meta hooks alike.
@@ -1826,6 +1861,12 @@ class Multilify {
 			// The meta hooks drop the cached routes of both the old and the new slug.
 			$written          = $this->save_translation_field( $post_id, $field, $lang, $value ) || $written;
 			$stored[ $field ] = $this->get_translation( $post_id, $field, $lang );
+
+			// WordPress answers false for a row that is that way already and
+			// for a write that failed alike, so what is stored is compared.
+			if ( ( '' === trim( $value ) ? '' : $value ) !== $stored[ $field ] ) {
+				$failed[] = $field;
+			}
 		}
 
 		if ( $written ) {
@@ -1842,6 +1883,18 @@ class Multilify {
 			 * @param array  $stored  What is stored now for each field of the call, an empty string for a removed one.
 			 */
 			do_action( 'multilify_translation_saved', $post_id, $lang, $stored );
+		}
+
+		// Said after the action, which a field that was stored has still earned.
+		if ( $failed ) {
+			return new WP_Error(
+				'not_saved',
+				sprintf( 'WordPress did not store: %s.', implode( ', ', $failed ) ),
+				array(
+					'failed' => $failed,
+					'stored' => $stored,
+				)
+			);
 		}
 
 		return $stored;
@@ -5372,8 +5425,13 @@ class Multilify {
 		$url = apply_filters( 'multilify_language_url', $own, $lang_code, $post instanceof WP_Post ? $post->ID : 0 );
 
 		// A callback that returns nothing, or something that is no address,
-		// printed an empty link and sent a first visitor to an empty page.
-		return is_string( $url ) && '' !== trim( $url ) ? $url : $own;
+		// printed an empty link and sent a first visitor to an empty page. So
+		// did one of a scheme WordPress does not allow, which esc_url() empties.
+		if ( $url === $own || ! is_string( $url ) || '' === trim( $url ) || '' === esc_url_raw( $url ) ) {
+			return $own;
+		}
+
+		return $url;
 	}
 
 	/**
@@ -5417,26 +5475,50 @@ class Multilify {
 	/**
 	 * Add a page number or a query string to an address.
 	 *
-	 * A filtered address may lack the closing slash or carry a query of its own.
+	 * A filtered address may lack the closing slash, or carry a query or a
+	 * fragment of its own: /de/#start with ?utm_source=x behind it had no query
+	 * at all, because everything after the # is the fragment.
 	 *
 	 * @since 1.11.0
 	 *
 	 * @param string $url  Address.
 	 * @param string $tail Path, query or fragment to add.
-	 * @return string Address with the path before its query, and the query after it.
+	 * @return string Address with the path first, then both queries, then the tail's fragment or else its own.
 	 */
 	public function append_to_url( $url, $tail ) {
 		if ( '' === $tail ) {
 			return $url;
 		}
 
-		if ( false !== strpos( '?&#', $tail[0] ) ) {
-			return $url . ( '?' === $tail[0] && false !== strpos( $url, '?' ) ? '&' . substr( $tail, 1 ) : $tail );
+		// A tail that opens with & goes on with a query, whether the address has one or not.
+		if ( '&' === $tail[0] ) {
+			$tail = '?' . substr( $tail, 1 );
 		}
 
-		$length = strcspn( $url, '?#' );
+		list( $path, $query, $fragment )                = $this->split_address( $url );
+		list( $tail_path, $tail_query, $tail_fragment ) = $this->split_address( $tail );
 
-		return untrailingslashit( substr( $url, 0, $length ) ) . '/' . ltrim( $tail, '/' ) . substr( $url, $length );
+		if ( '' !== $tail_path ) {
+			$path = untrailingslashit( $path ) . '/' . ltrim( $tail_path, '/' );
+		}
+
+		$query = implode( '&', array_filter( array( $query, $tail_query ), 'strlen' ) );
+
+		return $path . ( '' !== $query ? '?' . $query : '' ) . ( '' !== $tail_fragment ? $tail_fragment : $fragment );
+	}
+
+	/**
+	 * Take an address, or a tail of one, apart.
+	 *
+	 * @param string $address Address or tail.
+	 * @return string[] Its path, its query without the ? and its fragment with the #, each empty when it has none.
+	 */
+	private function split_address( $address ) {
+		$hash  = strcspn( $address, '#' );
+		$front = substr( $address, 0, $hash );
+		$mark  = strcspn( $front, '?' );
+
+		return array( substr( $front, 0, $mark ), (string) substr( $front, $mark + 1 ), (string) substr( $address, $hash ) );
 	}
 
 	/**

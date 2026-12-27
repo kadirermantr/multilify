@@ -381,7 +381,7 @@ class Multilify_Abilities {
 	 * Store the fields given and read the whole translation back.
 	 *
 	 * @param array $input Entry, language and any of title, slug, content and excerpt.
-	 * @return array|WP_Error What is stored now, or the reason nothing was written.
+	 * @return array|WP_Error What is stored now, or the reason nothing was written, or the fields that were not stored.
 	 */
 	public function set_translation( $input ) {
 		$post_id = (int) $input['post_id'];
@@ -391,8 +391,11 @@ class Multilify_Abilities {
 
 		if ( is_wp_error( $result ) ) {
 			// The input named what cannot be translated. Without a status REST
-			// answered 500, as if the site had failed.
-			$result->add_data( array( 'status' => 400 ) );
+			// answered 500, as if the site had failed. A field WordPress did not
+			// store is the site's failure, and its error keeps the data it came with.
+			if ( 'not_saved' !== $result->get_error_code() ) {
+				$result->add_data( array( 'status' => 400 ) );
+			}
 
 			return $result;
 		}

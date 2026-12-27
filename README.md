@@ -87,8 +87,8 @@ add_filter( 'multilify_post_types', function ( $types ) {
 | `multilify_get_languages()` | The languages, in the order the switcher shows them |
 | `multilify_get_current_language()` | The code of the language being served |
 | `multilify_get_translation( $post_id, $field, $lang )` | A stored title, content, excerpt or slug, or an empty string when there is none |
-| `multilify_get_language_url( $lang, $post_id )` | The address of an entry, or of the home, in a language |
-| `multilify_set_translation( $post_id, $lang, $fields )` | Stores a translation and returns what is stored now, or a `WP_Error` with the reason nothing was written |
+| `multilify_get_language_url( $lang, $post_id )` | The address of an entry in a language. Without `$post_id`, the address of the page being served, which on the home is the language's home. Call that form from the `wp` action on |
+| `multilify_set_translation( $post_id, $lang, $fields )` | Stores a translation and returns what is stored now, or a `WP_Error`: the reason nothing was written, or `not_saved` with the fields WordPress did not store |
 
 ## WP-CLI
 
