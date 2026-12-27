@@ -1,0 +1,6 @@
+/.git
+/.github
+/.wordpress-org
+/tests
+.gitignore
+.distignore

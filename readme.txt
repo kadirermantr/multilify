@@ -4,7 +4,7 @@ Tags: multilingual, translation, language, i18n, localization
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.10.1
+Stable tag: 1.10.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -67,6 +67,14 @@ On [multilify.com](https://multilify.com/en/faq): addresses, search engines, cac
 4. The language switcher on a published post
 
 == Changelog ==
+
+= 1.10.2 =
+Fixes
+* A language added outside the Languages screen, by WP-CLI, an importer or another plugin, answered 404 at every address under its prefix until the permalinks were saved again. The plugin now renews its address rules whenever the list of languages changes, whoever changed it
+* A request with a very long path, as a crawler or an attack sends, kept the server busy for seconds. The lookup behind it is bounded now
+* A translation kept a block's custom CSS when its author may not write CSS, which WordPress removes from the post itself. The content of a translation now passes the same check
+* A rewrite rule of a theme or another plugin with `lang=` in its query could be dropped when the rewrite rules were rebuilt, and its address then answered 404. The plugin now removes only the rules it registered itself
+* Restoring a revision as a user who may not post unfiltered HTML filtered every translation of the entry, also in languages that revision does not hold, so an administrator's markup there was lost. Only the translations the revision brings back are filtered now
 
 = 1.10.1 =
 Fixes
@@ -132,6 +140,9 @@ Admin
 Earlier versions are listed in the [release notes](https://multilify.com/en/releases).
 
 == Upgrade Notice ==
+
+= 1.10.2 =
+Fixes languages added outside the Languages screen answering 404, slow answers to very long addresses, lost rewrite rules of themes and other plugins, and block CSS kept in a translation. Nothing to do after updating.
 
 = 1.10.1 =
 Completes the plugin's own screens where the language pack from WordPress.org is only half translated, as in Spanish. Nothing to do after updating.

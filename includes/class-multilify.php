@@ -20,6 +20,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Multilify {
 
 	/**
+	 * Most segments an entry's own path can have: the entry under twenty ancestors.
+	 *
+	 * The plugin prints no deeper path (build_translated_path_for()), so a
+	 * longer one is never looked up as an entry.
+	 *
+	 * @var int
+	 */
+	private const MAX_PATH_SEGMENTS = 21;
+
+	/**
 	 * Singleton instance.
 	 *
 	 * @var Multilify|null
@@ -46,6 +56,22 @@ class Multilify {
 	 * @var int|null
 	 */
 	private $restoring_revision = null;
+
+	/**
+	 * Rewrite rules this plugin registered, query by pattern.
+	 *
+	 * @var array
+	 */
+	private $own_rules = array();
+
+	/**
+	 * Whether the languages changed after this request built its rewrite rules.
+	 *
+	 * Null until the rules are built.
+	 *
+	 * @var bool|null
+	 */
+	private $rules_outdated = null;
 
 	/**
 	 * Get singleton instance
@@ -112,8 +138,12 @@ class Multilify {
 		add_action( 'wp_loaded', array( $this, 'maybe_flush_rewrite_rules' ) );
 		// Every language but the default has rules, so they change with it, also
 		// when a default is stored for the first time.
-		add_action( 'add_option_multilify_default_language', array( $this, 'request_rewrite_flush' ) );
-		add_action( 'update_option_multilify_default_language', array( $this, 'request_rewrite_flush' ) );
+		add_action( 'add_option_multilify_default_language', array( $this, 'flush_for_changed_languages' ), 10, 0 );
+		add_action( 'update_option_multilify_default_language', array( $this, 'flush_for_changed_languages' ), 10, 0 );
+		// And with the list itself. The settings screen asks for a flush, but a
+		// language added with update_option() or WP-CLI answered 404 without one.
+		add_action( 'add_option_multilify_languages', array( $this, 'flush_for_changed_language_codes' ), 10, 2 );
+		add_action( 'update_option_multilify_languages', array( $this, 'flush_for_changed_language_codes' ), 10, 2 );
 		add_action( 'init', array( $this, 'register_sitemap_provider' ) );
 		// Schema work waits for an administrator: admin_init also fires for an
 		// anonymous admin-ajax.php request, and an ALTER TABLE has no place there.
@@ -1304,19 +1334,29 @@ class Multilify {
 	 * restore by a user without unfiltered HTML from ever placing markup that
 	 * user could not have saved, the way core filters a restored post_content.
 	 *
+	 * Only the languages the revision holds are filtered, which are the ones
+	 * the restore brought back. A language translated since kept its text, and
+	 * filtering that took an administrator's markup out of a translation this
+	 * restore never placed.
+	 *
 	 * @param int $post_id     Entry restored.
-	 * @param int $revision_id Revision it was restored from. Unused.
+	 * @param int $revision_id Revision it was restored from.
 	 */
-	public function filter_restored_translations( $post_id, $revision_id ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Signature set by the wp_restore_post_revision action.
+	public function filter_restored_translations( $post_id, $revision_id ) {
 		$this->restoring_revision = null;
 
-		if ( current_user_can( 'unfiltered_html' ) || ! in_array( get_post_type( $post_id ), $this->get_translatable_post_types(), true ) ) {
+		// Core keeps block CSS by edit_css alone, so a user trusted with markup
+		// and not with CSS still has a restored content filtered.
+		$trusted = current_user_can( 'unfiltered_html' ) && current_user_can( 'edit_css' );
+
+		// An autosave restores no translation, see add_revisioned_translation_keys().
+		if ( $trusted || wp_is_post_autosave( $revision_id ) || ! in_array( get_post_type( $post_id ), $this->get_translatable_post_types(), true ) ) {
 			return;
 		}
 
-		foreach ( $this->get_languages() as $language ) {
+		foreach ( $this->revision_languages( $revision_id, wp_list_pluck( $this->get_languages(), 'code' ) ) as $code ) {
 			foreach ( array( 'title', 'content', 'excerpt' ) as $field ) {
-				$value = get_post_meta( $post_id, '_multilang_' . $field . '_' . $language['code'], true );
+				$value = get_post_meta( $post_id, '_multilang_' . $field . '_' . $code, true );
 
 				if ( ! is_string( $value ) || '' === $value ) {
 					continue;
@@ -1325,7 +1365,7 @@ class Multilify {
 				$filtered = $this->filter_translation_value( $field, $value );
 
 				if ( $filtered !== $value ) {
-					$this->save_translation_field( $post_id, $field, $language['code'], $filtered );
+					$this->save_translation_field( $post_id, $field, $code, $filtered );
 				}
 			}
 		}
@@ -1345,6 +1385,13 @@ class Multilify {
 	 * @return string The value to store.
 	 */
 	private function filter_translation_value( $field, $value ) {
+		// Since WordPress 7.0 a block's custom CSS is dropped from post_content for
+		// a user without edit_css, ahead of the markup filter, which keeps it.
+		// Core's function takes slashed text and returns it slashed.
+		if ( 'content' === $field && function_exists( 'wp_strip_custom_css_from_blocks' ) && ! current_user_can( 'edit_css' ) ) {
+			$value = wp_unslash( wp_strip_custom_css_from_blocks( wp_slash( $value ) ) );
+		}
+
 		if ( current_user_can( 'unfiltered_html' ) ) {
 			return $value;
 		}
@@ -2527,7 +2574,7 @@ class Multilify {
 		// ran a thousand queries. The plugin never prints a path deeper than an
 		// entry under twenty ancestors (build_translated_path_for()), so a
 		// longer one is not a translated path.
-		if ( '' === $slug || count( $segments ) > 21 ) {
+		if ( '' === $slug || count( $segments ) > self::MAX_PATH_SEGMENTS ) {
 			return $resolved;
 		}
 
@@ -2608,7 +2655,7 @@ class Multilify {
 		// Deeper than resolve_translated_path() looks up, so not an entry the
 		// plugin prints; this also keeps a thousand-segment request from
 		// reaching get_page_by_path() once per hierarchical type.
-		if ( '' === $path || substr_count( $path, '/' ) > 20 ) {
+		if ( '' === $path || substr_count( $path, '/' ) >= self::MAX_PATH_SEGMENTS ) {
 			return '';
 		}
 
@@ -2795,14 +2842,20 @@ class Multilify {
 			return null;
 		}
 
-		if ( '' !== $this->request_path_post_type( $lang, implode( '/', $segments ) ) ) {
+		// Every endpoint name in the path costs a lookup of all that comes before
+		// it, so /tr/orders/orders/... a thousand segments long took seconds. No
+		// entry is deeper than the limit, so an endpoint further along belongs to
+		// none. The value after an endpoint is not capped: it can hold slashes.
+		$reachable = array_slice( $segments, 0, self::MAX_PATH_SEGMENTS + 1 );
+
+		if ( count( $segments ) <= self::MAX_PATH_SEGMENTS && '' !== $this->request_path_post_type( $lang, implode( '/', $segments ) ) ) {
 			return null;
 		}
 
 		// /tr/search/orders/ is a search, not an endpoint of an entry.
 		$core_route = $this->is_core_route_segment( $segments[0] );
 
-		foreach ( $segments as $index => $segment ) {
+		foreach ( $reachable as $index => $segment ) {
 			if ( $index > 0 && $core_route ) {
 				return null;
 			}
@@ -2924,6 +2977,8 @@ class Multilify {
 		// Rules from an earlier call, on another site of a network for one,
 		// would otherwise be written into this site's stored rules.
 		$this->remove_rewrite_rules();
+
+		$others = $wp_rewrite instanceof WP_Rewrite ? $wp_rewrite->extra_rules_top : array();
 
 		foreach ( $languages as $language ) {
 			$lang_code = $language['code'];
@@ -3097,6 +3152,13 @@ class Multilify {
 			);
 		}
 
+		// What this call added is the plugin's own, and only that is taken out
+		// again: a theme's rule may carry lang= as well.
+		$this->own_rules = $wp_rewrite instanceof WP_Rewrite ? array_diff_assoc( $wp_rewrite->extra_rules_top, $others ) : array();
+
+		// These rules are the current list's.
+		$this->rules_outdated = false;
+
 		// Add lang query var.
 		add_rewrite_tag( '%lang%', '([^&]+)' );
 	}
@@ -3107,16 +3169,24 @@ class Multilify {
 	 * Deactivation flushes after init has already registered the rules, so a
 	 * plain flush wrote them back into the stored rules and /tr/ kept answering,
 	 * with the default text, after the plugin was switched off.
+	 *
+	 * Only the rules setup_rewrite_rules() registered go. Every rule with lang=
+	 * in its query went before, and with them one a theme or another plugin had
+	 * registered for an address of its own.
 	 */
 	public function remove_rewrite_rules() {
 		global $wp_rewrite;
 
-		if ( ! $wp_rewrite instanceof WP_Rewrite || empty( $wp_rewrite->extra_rules_top ) ) {
+		$own             = $this->own_rules;
+		$this->own_rules = array();
+
+		if ( ! $wp_rewrite instanceof WP_Rewrite ) {
 			return;
 		}
 
-		foreach ( array_keys( $wp_rewrite->extra_rules_top ) as $regex ) {
-			if ( preg_match( '/[?&]lang=/', $wp_rewrite->extra_rules_top[ $regex ] ) ) {
+		foreach ( $own as $regex => $query ) {
+			// A pattern registered again since, with another query, is not the plugin's any more.
+			if ( isset( $wp_rewrite->extra_rules_top[ $regex ] ) && $query === $wp_rewrite->extra_rules_top[ $regex ] ) {
 				unset( $wp_rewrite->extra_rules_top[ $regex ] );
 			}
 		}
@@ -3128,18 +3198,144 @@ class Multilify {
 	 * The flag is an autoloaded option that stays in place at 0 once used.
 	 * WordPress serves autoloaded options from memory, so checking it costs
 	 * nothing, where the transient this replaced cost every request a query.
+	 * Each ask stores a mark of its own, so the request that flushes can tell
+	 * the ask it read from one made since.
 	 */
 	public function request_rewrite_flush() {
-		update_option( 'multilify_flush_rewrite_rules', 1, true );
+		update_option( 'multilify_flush_rewrite_rules', wp_generate_uuid4(), true );
+	}
+
+	/**
+	 * Read the ask for a flush as the database holds it now.
+	 *
+	 * A request reads its options when it starts, and another request may
+	 * have flushed, or asked again, since.
+	 *
+	 * @return string The mark of the ask that is waiting, '0' or nothing when none is.
+	 */
+	private function waiting_flush() {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- The cache holds this request's own copy, which is what this read has to get past.
+		return (string) $wpdb->get_var(
+			$wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", 'multilify_flush_rewrite_rules' )
+		);
+	}
+
+	/**
+	 * Take the ask this request read, unless another has been made since.
+	 *
+	 * One statement compares and clears. Between a read and a write of its
+	 * own, another request's ask could arrive and be cleared unseen.
+	 *
+	 * @param string $asked The mark this request read when it started.
+	 */
+	private function take_flush( $asked ) {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- update_option() writes by name alone, whatever the option holds by then.
+		$taken = $wpdb->query(
+			$wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = '0' WHERE option_name = %s AND option_value = %s", 'multilify_flush_rewrite_rules', $asked )
+		);
+
+		// The cache still holds the mark, and a persistent one would hand it to every later request.
+		if ( $taken ) {
+			wp_cache_delete( 'alloptions', 'options' );
+			wp_cache_delete( 'multilify_flush_rewrite_rules', 'options' );
+		}
+	}
+
+	/**
+	 * Read the languages and the default as the database holds them now.
+	 *
+	 * @return string Both values as they are stored, to tell one moment from another.
+	 */
+	private function stored_languages() {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- As in waiting_flush(): the cache holds this request's own copy.
+		$values = $wpdb->get_col(
+			$wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name IN ( %s, %s ) ORDER BY option_name", 'multilify_languages', 'multilify_default_language' )
+		);
+
+		return implode( "\n", $values );
+	}
+
+	/**
+	 * Ask for new rewrite rules when a stored language list has other codes.
+	 *
+	 * The rules are built from the codes, in their order, so a new name or flag
+	 * leaves them as they are. The list can come from any script, so a value
+	 * that is not a list of languages counts as one without codes.
+	 *
+	 * @param mixed $old_value List before the change. The option's name when the option is new, which holds no codes.
+	 * @param mixed $value     List after the change.
+	 */
+	public function flush_for_changed_language_codes( $old_value, $value ) {
+		$old_codes = is_array( $old_value ) ? array_column( $old_value, 'code' ) : array();
+		$new_codes = is_array( $value ) ? array_column( $value, 'code' ) : array();
+
+		if ( $old_codes !== $new_codes ) {
+			$this->flush_for_changed_languages();
+		}
+	}
+
+	/**
+	 * Ask for new rewrite rules after the list of languages or the default changed.
+	 *
+	 * Rules this request has already built are the ones of the list before.
+	 * They are not registered a second time: the plugin's rules would lose
+	 * their turn among the rules of others, or take back a pattern a theme
+	 * registered since, and the first rule that matches decides a request.
+	 * The flush waits for the next request, which builds the rules on init
+	 * like any other.
+	 */
+	public function flush_for_changed_languages() {
+		if ( false === $this->rules_outdated ) {
+			$this->rules_outdated = true;
+		}
+
+		$this->request_rewrite_flush();
 	}
 
 	/**
 	 * Flush the rewrite rules when a change has asked for it.
 	 */
 	public function maybe_flush_rewrite_rules() {
-		if ( get_option( 'multilify_flush_rewrite_rules' ) ) {
-			flush_rewrite_rules();
-			update_option( 'multilify_flush_rewrite_rules', 0, true );
+		$asked = (string) get_option( 'multilify_flush_rewrite_rules' );
+
+		// A list or a default stored on init, after this request built its
+		// rules, was flushed with the rules of the one before it: the flush
+		// took the flag, and the new language answered 404 until another one.
+		// The flag stays, and the next request flushes rules of its own.
+		if ( $this->rules_outdated || ! $asked ) {
+			return;
+		}
+
+		// This request read the ask, and the list its rules are built from,
+		// when it started. Another request may have flushed since, or stored
+		// a newer list and asked again: these rules written over that list's
+		// would take its new language's addresses away.
+		//
+		// The list is read before the ask. Read after it, a list another
+		// request stored and flushed between the two reads would be taken
+		// for the one these rules were built from.
+		$languages = $this->stored_languages();
+
+		if ( $this->waiting_flush() !== $asked ) {
+			return;
+		}
+
+		flush_rewrite_rules();
+
+		// An ask made while the rules were being written is a later request's.
+		$this->take_flush( $asked );
+
+		// A request held up here writes its rules after those of a list
+		// stored in the meantime, whose own flush has come and gone. Nothing
+		// is waiting by then, so it asks again.
+		if ( $this->stored_languages() !== $languages ) {
+			$this->request_rewrite_flush();
 		}
 	}
 
