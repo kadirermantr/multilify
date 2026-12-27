@@ -79,6 +79,23 @@ $multilify_dir = $this->is_rtl_language( $lang_code ) ? 'rtl' : 'ltr';
 		<p class="description" id="multilang_slug_hint_<?php echo esc_attr( $lang_code ); ?>">
 			<?php esc_html_e( 'Custom slug for the URL. If left empty, the main content slug will be used.', 'multilify' ); ?>
 		</p>
+		<?php
+		if ( '' !== $address ) :
+			// Decoded as core shows a permalink. An address reads left to right in every admin.
+			$multilify_address = '<span dir="ltr">' . esc_html( urldecode( $address ) ) . '</span>';
+
+			// The original's address is the entry's own, which answers once it is published.
+			if ( 'publish' === $post->post_status && ( $this->get_default_language() === $lang_code || $this->has_translated_text( $post->ID, $lang_code ) ) ) {
+				$multilify_address = '<a href="' . esc_url( $address ) . '" target="_blank">' . $multilify_address . '<span class="screen-reader-text"> ' . esc_html__( '(opens in a new tab)', 'multilify' ) . '</span></a>';
+			}
+			?>
+			<p class="description multilify-address">
+				<?php
+				/* translators: %s: address of the entry in this language. */
+				printf( esc_html__( 'Address: %s', 'multilify' ), $multilify_address ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Built from escaped parts.
+				?>
+			</p>
+		<?php endif; ?>
 	</div>
 
 	<div class="multilify-field">

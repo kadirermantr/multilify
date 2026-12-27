@@ -56,6 +56,11 @@ jobs:
   plugin-check:
     name: Plugin Check
     runs-on: ubuntu-latest
+    # The action reports what it finds in a comment on the pull request,
+    # which the read-only token above cannot write.
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@v7
       # What ships is checked, so the scan never reads tests/. The action takes

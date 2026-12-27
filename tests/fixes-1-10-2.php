@@ -226,7 +226,6 @@ function step_overtaken() {
 	$flushes = 0;
 	$during  = null;
 	$between = null;
-	$reads   = 0;
 	$stored  = function ( $name = 'multilify_flush_rewrite_rules' ) use ( $wpdb ) {
 		return $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
 	};
@@ -248,12 +247,14 @@ function step_overtaken() {
 		}
 	);
 
-	// The request looks at the table twice before it flushes, for the list
-	// and for the ask. Every query passes this filter before it runs.
+	// The request looks at the table twice before it flushes, for the ask
+	// and then for the list, which it reads as a new request would: with
+	// every option that loads by itself. Every query passes this filter
+	// before it runs.
 	add_filter(
 		'query',
-		function ( $query ) use ( &$between, &$reads ) {
-			if ( $between && 1 === preg_match( "/^SELECT option_value FROM \S+ WHERE option_name (= '[a-z_]+'$|IN \()/", $query ) && 2 === ++$reads ) {
+		function ( $query ) use ( &$between ) {
+			if ( $between && 1 === preg_match( '/^SELECT option_name, option_value FROM \S+ WHERE autoload/', $query ) ) {
 				$run     = $between;
 				$between = null;
 				$run();
@@ -263,7 +264,7 @@ function step_overtaken() {
 		}
 	);
 
-	$case = function ( $before, $while = null, $amid = null ) use ( $plugin, $stored, &$flushes, &$during, &$between, &$reads ) {
+	$case = function ( $before, $while = null, $amid = null ) use ( $plugin, $stored, &$flushes, &$during, &$between ) {
 		$plugin->request_rewrite_flush();
 
 		if ( $before ) {
@@ -271,7 +272,6 @@ function step_overtaken() {
 		}
 
 		$flushes = 0;
-		$reads   = 0;
 		$during  = $while;
 		$between = $amid;
 		$plugin->maybe_flush_rewrite_rules();
@@ -334,6 +334,17 @@ function step_overtaken() {
 		function () use ( $another, $newer ) {
 			$another( $newer, 'multilify_languages' );
 			$another( '0' );
+		}
+	);
+
+	$another( $list, 'multilify_languages' );
+
+	// A newer list stored after this request built its rules, with this
+	// request's own ask the newest there is: the first request after an
+	// update asks once its rules are built.
+	$got['list before'] = $case(
+		function () use ( $another, $newer ) {
+			$another( $newer, 'multilify_languages' );
 		}
 	);
 
@@ -660,6 +671,7 @@ check( 'a flush asked for again since is left to a later request', array( false,
 check( 'a flush asked for again during the flush stays asked for', array( true, 'newer' ) === $got['asked during'], $got['asked during'] );
 check( 'a list another request stored and flushed during the flush is asked for again', true === $got['list during'][0] && 1 === preg_match( '/^[0-9a-f-]{36}$/', (string) $got['list during'][1] ), $got['list during'] );
 check( 'a list another request stored and flushed between this request\'s two reads is not flushed over', array( false, '0' ) === $got['list between'], $got['list between'] );
+check( 'a newer list stored after this request built its rules is not flushed over, though its own ask is the newest', false === $got['list before'][0] && 1 === preg_match( '/^[0-9a-f-]{36}$/', (string) $got['list before'][1] ), $got['list before'] );
 check( 'a flush nobody else has touched is made and cleared', array( true, '0' ) === $got['its own'], $got['its own'] );
 
 // 2. A long path. 4096 is EP_PAGES, 64 is EP_ROOT: WordPress is not loaded here.

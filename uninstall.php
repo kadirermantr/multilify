@@ -2,7 +2,8 @@
 /**
  * Uninstall Multilify.
  *
- * Removes every option, translation meta row and index the plugin created.
+ * Removes every option, translation meta row and index the plugin created, on
+ * each site that did not ask to keep them.
  * Only runs when the user deletes the plugin from the WordPress admin.
  *
  * @package Multilify
@@ -18,6 +19,11 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
  */
 function multilify_uninstall_site() {
 	global $wpdb;
+
+	// The owner chose to keep it, and a reinstall finds everything as it was.
+	if ( '1' === get_option( 'multilify_keep_data' ) ) {
+		return;
+	}
 
 	// Translation meta is keyed by language, so match the shared prefix. A site
 	// with a large postmeta table would hold the table for the length of one
@@ -72,6 +78,7 @@ function multilify_uninstall_site() {
 	delete_option( 'multilify_flush_rewrite_rules' );
 	delete_option( 'multilify_version' );
 	delete_option( 'multilify_browser_redirect' );
+	delete_option( 'multilify_keep_data' );
 	// The flush flag was a transient before 1.5.0.
 	delete_transient( 'multilify_flush_rewrite_rules' );
 }

@@ -4,8 +4,10 @@
  *
  * Usage: php tests/lib/request.php <path-to-wordpress> <absolute address>
  *
- * shortcut: SCRIPT_NAME is always /index.php, so an install in a subdirectory
- * is not covered. Derive it from the home address when one is tested.
+ * shortcut: outside an /index.php/ address SCRIPT_NAME is always /index.php,
+ * also on an install in a folder, where a server names the folder too. The
+ * round trips resolve there as they are. Derive it from the home address when
+ * a test comes to depend on it.
  *
  * @package Multilify
  */
@@ -37,10 +39,14 @@ if ( $mlf_https ) {
 }
 
 // A web server sets PATH_INFO for /index.php/entry/, and WordPress matches its
-// rules against it. Without it every such address looks like a 404.
-if ( 0 === strpos( $mlf_path, '/index.php/' ) ) {
-	$_SERVER['PATH_INFO'] = substr( $mlf_path, strlen( '/index.php' ) );
-	$_SERVER['PHP_SELF']  = $mlf_path;
+// rules against it. Without it every such address looks like a 404. On an
+// install in a folder the script is that folder's index.php.
+$mlf_index = strpos( $mlf_path, '/index.php/' );
+
+if ( false !== $mlf_index ) {
+	$_SERVER['SCRIPT_NAME'] = substr( $mlf_path, 0, $mlf_index ) . '/index.php';
+	$_SERVER['PATH_INFO']   = substr( $mlf_path, $mlf_index + strlen( '/index.php' ) );
+	$_SERVER['PHP_SELF']    = $mlf_path;
 }
 
 parse_str( $mlf_query, $_GET );

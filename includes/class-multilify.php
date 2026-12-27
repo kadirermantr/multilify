@@ -30,6 +30,13 @@ class Multilify {
 	private const MAX_PATH_SEGMENTS = 21;
 
 	/**
+	 * Fields a translation holds, in the order they are stored.
+	 *
+	 * @var string[]
+	 */
+	private const TRANSLATION_FIELDS = array( 'title', 'content', 'excerpt', 'slug' );
+
+	/**
 	 * Singleton instance.
 	 *
 	 * @var Multilify|null
@@ -72,6 +79,13 @@ class Multilify {
 	 * @var bool|null
 	 */
 	private $rules_outdated = null;
+
+	/**
+	 * The languages and the default this request's rewrite rules were built from.
+	 *
+	 * @var array|null
+	 */
+	private $rules_built_from = null;
 
 	/**
 	 * Get singleton instance
@@ -240,6 +254,9 @@ class Multilify {
 		// SEO plugins build their own title, canonical and sitemap from the default language.
 		new Multilify_Integrations( $this );
 
+		// What an agent or an automation tool may ask the plugin to do.
+		new Multilify_Abilities( $this );
+
 		// A shop plugin builds its own addresses and reads product fields on its own.
 		new Multilify_Woocommerce( $this );
 	}
@@ -315,6 +332,15 @@ class Multilify {
 
 		if ( empty( $languages ) ) {
 			$languages = array( $this->starter_language() );
+
+			// Neither stored is a new site. It starts with the redirect off, or
+			// the first language added would send visitors to a home nobody has
+			// translated yet. An older site keeps what it has, stored or not.
+			// Written first, so a request cut off below leaves it in place.
+			if ( false === get_option( 'multilify_default_language' ) ) {
+				add_option( 'multilify_browser_redirect', '0' );
+			}
+
 			// The default first: a request cut off in between leaves one the next
 			// request starts from, where a list alone was read as English.
 			update_option( 'multilify_default_language', $languages[0]['code'] );
@@ -529,8 +555,59 @@ class Multilify {
 		$progress         = $this->get_translation_progress( $languages );
 		$flag_choices     = $this->get_flag_choices();
 		$catalog          = $this->get_language_catalog();
+		$added            = $this->language_in_query( 'multilify_added' );
+		$translate_url    = $added ? $this->translate_entry_url( $added['code'] ) : '';
 
 		include MULTILIFY_INCLUDES_DIR . 'views/admin-page.php';
+	}
+
+	/**
+	 * Read a configured language off a query argument of an admin screen.
+	 *
+	 * @param string $name Query argument holding the code.
+	 * @return array|null Language record, null for a missing or unknown code.
+	 */
+	private function language_in_query( $name ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, it only picks what the screen shows.
+		$code = isset( $_GET[ $name ] ) && is_string( $_GET[ $name ] ) ? sanitize_key( wp_unslash( $_GET[ $name ] ) ) : '';
+
+		foreach ( $this->get_languages() as $language ) {
+			if ( $language['code'] === $code ) {
+				return $language;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Address of the editor where translating into a new language can start.
+	 *
+	 * The static front page, which is what a visitor of the language sees
+	 * first, else the newest published entry of a translated type.
+	 *
+	 * @param string $lang_code Language the translations box opens on.
+	 * @return string Unescaped address, empty when there is no entry to translate.
+	 */
+	private function translate_entry_url( $lang_code ) {
+		$post_types = $this->get_translatable_post_types();
+		$entry      = $this->front_page_id();
+
+		if ( ! $entry || ! in_array( get_post_type( $entry ), $post_types, true ) ) {
+			$newest = $post_types ? get_posts(
+				array(
+					'post_type'   => $post_types,
+					'post_status' => 'publish',
+					'numberposts' => 1,
+					'fields'      => 'ids',
+				)
+			) : array();
+			$entry  = $newest ? $newest[0] : 0;
+		}
+
+		$url = $entry ? (string) get_edit_post_link( $entry, 'raw' ) : '';
+
+		return '' !== $url ? add_query_arg( 'multilify_tab', $lang_code, $url ) : '';
 	}
 
 	/**
@@ -615,6 +692,9 @@ class Multilify {
 
 	/**
 	 * Handle admin actions (add, edit, delete languages)
+	 *
+	 * Reads the form, hands it to a service and redirects. The rules live in
+	 * the services, which every other way in goes through as well.
 	 */
 	public function handle_admin_actions() {
 		// Only act on our own form submissions; this runs on every admin_init.
@@ -629,222 +709,450 @@ class Multilify {
 
 		check_admin_referer( 'multilify_action' );
 
-		$action      = sanitize_text_field( wp_unslash( $_POST['multilify_action'] ) );
-		$languages   = $this->get_languages();
-		$needs_flush = false;
-		$changed     = true;
-		$error       = '';
+		$action = sanitize_text_field( wp_unslash( $_POST['multilify_action'] ) );
+		$added  = '';
+		// A form that lacks its fields changes nothing and reports no error.
+		$result = true;
 
-		// The language's own site title and tagline, cleaned the way core cleans
-		// the site's own. Only the fields the form sent: the default language's
-		// dialog has none, and saving it must keep what it holds.
-		$identity = array();
-
-		foreach ( $this->site_identity_keys() as $option => $key ) {
-			if ( isset( $_POST[ 'lang_' . $key ] ) && is_string( $_POST[ 'lang_' . $key ] ) ) {
-				$identity[ $key ] = trim( (string) sanitize_option( $option, wp_unslash( $_POST[ 'lang_' . $key ] ) ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitize_option() cleans it as core does for the option it stands in for.
-			}
-		}
-
+		// phpcs:disable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The services take raw values and clean each one themselves.
 		switch ( $action ) {
 			case 'add_language':
-				if ( ! isset( $_POST['lang_code'], $_POST['lang_name'], $_POST['lang_flag'] ) ) {
-					break;
-				}
-
-				$new_lang = array(
-					'code' => sanitize_key( wp_unslash( $_POST['lang_code'] ) ),
-					'name' => sanitize_text_field( wp_unslash( $_POST['lang_name'] ) ),
-					'flag' => sanitize_text_field( wp_unslash( $_POST['lang_flag'] ) ),
-				);
-
-				// Name is optional; fall back to the code so it is never an empty/whitespace string.
-				$new_lang['name'] = trim( $new_lang['name'] );
-				if ( '' === $new_lang['name'] ) {
-					$new_lang['name'] = $new_lang['code'];
-				}
-
-				// Validate language code.
-				if ( ! preg_match( '/^[a-z]{2,5}$/', $new_lang['code'] ) ) {
-					$error = 'invalid_code';
-					break;
-				}
-
-				// Reject duplicates: a language code must be unique.
-				if ( $this->language_code_exists( $new_lang['code'], $languages ) ) {
-					$error = 'duplicate_code';
-					break;
-				}
-
-				// Two languages with one flag cannot be told apart in the switcher.
-				if ( $this->flag_in_use( $new_lang['flag'], $languages ) ) {
-					$error = 'duplicate_flag';
-					break;
-				}
-
-				// A code becomes a top level URL prefix whose rewrite rules sit
-				// above the core ones, so a code WordPress already answers to
-				// would quietly take that address over.
-				$conflict = $this->language_code_conflict( $new_lang['code'] );
-
-				if ( '' !== $conflict ) {
-					$error = $conflict;
-					break;
-				}
-
-				// A blank field means the site's own, so it is not stored at all.
-				$languages[] = array_merge( $new_lang, array_filter( $identity, 'strlen' ) );
-				update_option( 'multilify_languages', $languages );
-				$needs_flush = true;
-				break;
-
 			case 'edit_language':
 				if ( ! isset( $_POST['lang_code'], $_POST['lang_name'], $_POST['lang_flag'] ) ) {
 					break;
 				}
 
-				$edit_code = sanitize_key( wp_unslash( $_POST['lang_code'] ) );
-				$edit_name = trim( sanitize_text_field( wp_unslash( $_POST['lang_name'] ) ) );
-				$edit_flag = sanitize_text_field( wp_unslash( $_POST['lang_flag'] ) );
+				$code   = wp_unslash( $_POST['lang_code'] );
+				$fields = array(
+					'name' => wp_unslash( $_POST['lang_name'] ),
+					'flag' => wp_unslash( $_POST['lang_flag'] ),
+				);
 
-				// Name is optional; fall back to the code.
-				if ( '' === $edit_name ) {
-					$edit_name = $edit_code;
-				}
-
-				// Only a new flag is checked: an install from before 1.8.0 may already
-				// share one between two languages, and renaming either must still work.
-				$saved_flag = '';
-				foreach ( $languages as $lang ) {
-					if ( $lang['code'] === $edit_code ) {
-						$saved_flag = $lang['flag'];
-						break;
+				// Only the fields the form sent: the default language's dialog has
+				// none, and saving it must keep what it holds.
+				foreach ( $this->site_identity_keys() as $key ) {
+					if ( isset( $_POST[ 'lang_' . $key ] ) ) {
+						$fields[ $key ] = wp_unslash( $_POST[ 'lang_' . $key ] );
 					}
 				}
 
-				if ( $edit_flag !== $saved_flag && $this->flag_in_use( $edit_flag, $languages, $edit_code ) ) {
-					$error = 'duplicate_flag';
-					break;
-				}
+				$result = 'add_language' === $action
+					? $this->add_language( array_merge( array( 'code' => $code ), $fields ) )
+					: $this->update_language( $code, $fields );
 
-				// The code is immutable (translation meta is keyed by it); the name,
-				// the flag, the site title and the tagline change.
-				$found = false;
-				foreach ( $languages as &$lang ) {
-					if ( $lang['code'] === $edit_code ) {
-						$saved        = $lang;
-						$lang['name'] = $edit_name;
-						$lang['flag'] = $edit_flag;
-
-						foreach ( $identity as $key => $value ) {
-							if ( '' === $value ) {
-								unset( $lang[ $key ] );
-							} else {
-								$lang[ $key ] = $value;
-							}
-						}
-
-						// Saved as it was: nothing to write, and nothing to report.
-						$changed = ( $saved !== $lang );
-						$found   = true;
-						break;
-					}
-				}
-				unset( $lang );
-
-				if ( $found && $changed ) {
-					update_option( 'multilify_languages', $languages );
-				} elseif ( ! $found ) {
-					$error = 'not_found';
+				if ( 'add_language' === $action && true === $result ) {
+					$added = sanitize_key( $code );
 				}
 				break;
 
 			case 'delete_language':
-				if ( ! isset( $_POST['lang_code'] ) ) {
-					break;
+				if ( isset( $_POST['lang_code'] ) ) {
+					$result = $this->delete_language( wp_unslash( $_POST['lang_code'] ) );
 				}
-
-				$lang_code = sanitize_key( wp_unslash( $_POST['lang_code'] ) );
-
-				// The default language must always resolve to a real entry.
-				if ( $lang_code === $this->get_default_language() ) {
-					$error = 'delete_default';
-					break;
-				}
-
-				if ( ! $this->language_code_exists( $lang_code, $languages ) ) {
-					$error = 'not_found';
-					break;
-				}
-
-				$languages = array_filter(
-					$languages,
-					function ( $lang ) use ( $lang_code ) {
-						return $lang['code'] !== $lang_code;
-					}
-				);
-				update_option( 'multilify_languages', array_values( $languages ) );
-				$needs_flush = true;
 				break;
 
 			case 'set_default':
-				if ( ! isset( $_POST['default_language'] ) ) {
-					break;
+				if ( isset( $_POST['default_language'] ) ) {
+					$result = $this->set_default_language( wp_unslash( $_POST['default_language'] ) );
+					// Picking the language that is the default already is confirmed like any other choice.
+					$result = is_wp_error( $result ) ? $result : true;
 				}
-
-				$default_lang = sanitize_key( wp_unslash( $_POST['default_language'] ) );
-
-				// Only an existing language may become the default.
-				if ( ! $this->language_code_exists( $default_lang, $languages ) ) {
-					$error = 'not_found';
-					break;
-				}
-
-				$current = $this->get_default_language();
-
-				// The language that stops being the default gets a prefix now, and
-				// the /de/ section of a German site would go quiet under it.
-				if ( $current !== $default_lang && $this->language_code_exists( $current, $languages ) && '' !== $this->language_code_conflict( $current ) ) {
-					$error = 'default_in_use';
-					break;
-				}
-
-				update_option( 'multilify_default_language', $default_lang );
 				break;
 
 			case 'save_settings':
 				// An unticked checkbox is not posted at all, so its absence means off.
-				$redirect_on = isset( $_POST['browser_redirect'] ) ? '1' : '0';
-				$changed     = ( get_option( 'multilify_browser_redirect', '1' ) !== $redirect_on );
+				$result = $this->set_browser_redirect( isset( $_POST['browser_redirect'] ) );
+				break;
 
-				if ( $changed ) {
-					update_option( 'multilify_browser_redirect', $redirect_on, true );
-				}
+			case 'save_keep_data':
+				$result = $this->set_keep_data( isset( $_POST['keep_data'] ) );
 				break;
 		}
+		// phpcs:enable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 
-		// Only flush rewrite rules when languages are added/deleted.
-		if ( $needs_flush ) {
-			$this->request_rewrite_flush();
-		}
-
-		// Completion figures, sitemaps and routes all depend on the language
-		// list, and a language that comes back must not inherit what it had.
-		if ( '' === $error ) {
+		// The services do this themselves; a form that reached none still does.
+		if ( ! is_wp_error( $result ) ) {
 			$this->forget_cached();
 		}
 
 		// Redirect to prevent form resubmission.
-		if ( '' !== $error ) {
-			$redirect = add_query_arg( 'multilify_error', $error, admin_url( 'admin.php?page=multilify' ) );
-		} elseif ( ! $changed ) {
-			$redirect = admin_url( 'admin.php?page=multilify' );
-		} else {
-			$redirect = add_query_arg( 'multilify_updated', '1', admin_url( 'admin.php?page=multilify' ) );
+		$redirect = admin_url( 'admin.php?page=multilify' );
+
+		if ( is_wp_error( $result ) ) {
+			$redirect = add_query_arg( 'multilify_error', $result->get_error_code(), $redirect );
+		} elseif ( '' !== $added ) {
+			$redirect = add_query_arg( 'multilify_added', $added, $redirect );
+		} elseif ( $result ) {
+			$redirect = add_query_arg( 'multilify_updated', '1', $redirect );
 		}
 
 		wp_safe_redirect( $redirect );
 		exit;
+	}
+
+	/**
+	 * Add a language.
+	 *
+	 * Takes raw, unslashed values and cleans them. The caller checks who may do this.
+	 *
+	 * @since 1.11.0
+	 *
+	 * @param array $language {
+	 *     The language.
+	 *
+	 *     @type string $code       Language code, 2 to 5 letters.
+	 *     @type string $name       Optional. Name shown for it. Default the code.
+	 *     @type string $flag       Optional. Flag shown for it, which no other language may use.
+	 *     @type string $site_title Optional. Site title in the language.
+	 *     @type string $tagline    Optional. Tagline in the language.
+	 * }
+	 * @return true|WP_Error True when it was added, else the reason it was not.
+	 */
+	public function add_language( array $language ) {
+		$languages = $this->get_languages();
+		$new_lang  = array(
+			'code' => sanitize_key( isset( $language['code'] ) ? $language['code'] : '' ),
+			'name' => trim( sanitize_text_field( isset( $language['name'] ) ? $language['name'] : '' ) ),
+			'flag' => sanitize_text_field( isset( $language['flag'] ) ? $language['flag'] : '' ),
+		);
+
+		// Name is optional; fall back to the code so it is never an empty/whitespace string.
+		if ( '' === $new_lang['name'] ) {
+			$new_lang['name'] = $new_lang['code'];
+		}
+
+		// Validate language code.
+		if ( ! preg_match( '/^[a-z]{2,5}$/', $new_lang['code'] ) ) {
+			return $this->language_error( 'invalid_code' );
+		}
+
+		// Reject duplicates: a language code must be unique.
+		if ( $this->language_code_exists( $new_lang['code'], $languages ) ) {
+			return $this->language_error( 'duplicate_code' );
+		}
+
+		// Two languages with one flag cannot be told apart in the switcher.
+		if ( $this->flag_in_use( $new_lang['flag'], $languages ) ) {
+			return $this->language_error( 'duplicate_flag' );
+		}
+
+		// A code becomes a top level URL prefix whose rewrite rules sit
+		// above the core ones, so a code WordPress already answers to
+		// would quietly take that address over.
+		$conflict = $this->language_code_conflict( $new_lang['code'] );
+
+		if ( '' !== $conflict ) {
+			return $this->language_error( $conflict );
+		}
+
+		// A blank field means the site's own, so it is not stored at all.
+		$languages[] = array_merge( $new_lang, array_filter( $this->clean_site_identity( $language ), 'strlen' ) );
+
+		if ( ! $this->store_option( 'multilify_languages', $languages ) ) {
+			return $this->language_error( 'not_saved' );
+		}
+
+		$this->request_rewrite_flush();
+		$this->forget_cached();
+
+		return true;
+	}
+
+	/**
+	 * Change a language's name, flag, site title or tagline.
+	 *
+	 * Takes raw, unslashed values and cleans them. A field left out keeps what
+	 * it holds. The code is immutable, because translation meta is keyed by it,
+	 * so one among the fields is ignored. The caller checks who may do this.
+	 *
+	 * @since 1.11.0
+	 *
+	 * @param string $code   Code of the language to change.
+	 * @param array  $fields Any of name, flag, site_title and tagline. A blank name becomes the code, a blank title or tagline the site's own.
+	 * @return bool|WP_Error True when something changed, false when it was saved as it was, else the reason it was not saved.
+	 */
+	public function update_language( $code, array $fields ) {
+		$code      = sanitize_key( $code );
+		$languages = $this->get_languages();
+		$at        = null;
+
+		foreach ( $languages as $index => $language ) {
+			if ( isset( $language['code'] ) && $language['code'] === $code ) {
+				$at = $index;
+				break;
+			}
+		}
+
+		if ( null === $at ) {
+			return $this->language_error( 'not_found' );
+		}
+
+		$saved  = $languages[ $at ];
+		$edited = $saved;
+
+		if ( isset( $fields['name'] ) ) {
+			$name = trim( sanitize_text_field( $fields['name'] ) );
+			// Name is optional; fall back to the code.
+			$edited['name'] = '' !== $name ? $name : $code;
+		}
+
+		if ( isset( $fields['flag'] ) ) {
+			$saved_flag     = isset( $saved['flag'] ) ? $saved['flag'] : '';
+			$edited['flag'] = sanitize_text_field( $fields['flag'] );
+
+			// Only a new flag is checked: an install from before 1.8.0 may already
+			// share one between two languages, and renaming either must still work.
+			if ( $edited['flag'] !== $saved_flag && $this->flag_in_use( $edited['flag'], $languages, $code ) ) {
+				return $this->language_error( 'duplicate_flag' );
+			}
+		}
+
+		foreach ( $this->clean_site_identity( $fields ) as $key => $value ) {
+			if ( '' === $value ) {
+				unset( $edited[ $key ] );
+			} else {
+				$edited[ $key ] = $value;
+			}
+		}
+
+		// Saved as it was: nothing to write, and nothing to report.
+		$changed = $saved !== $edited;
+
+		if ( $changed ) {
+			$languages[ $at ] = $edited;
+
+			if ( ! $this->store_option( 'multilify_languages', $languages ) ) {
+				return $this->language_error( 'not_saved' );
+			}
+		}
+
+		$this->forget_cached();
+
+		return $changed;
+	}
+
+	/**
+	 * Remove a language from the list. Its translations stay in the database.
+	 *
+	 * The caller checks who may do this.
+	 *
+	 * @since 1.11.0
+	 *
+	 * @param string $code Code of the language to remove.
+	 * @return true|WP_Error True when it was removed, else the reason it was not.
+	 */
+	public function delete_language( $code ) {
+		$code      = sanitize_key( $code );
+		$languages = $this->get_languages();
+
+		// The default language must always resolve to a real entry.
+		if ( $code === $this->get_default_language() ) {
+			return $this->language_error( 'delete_default' );
+		}
+
+		if ( ! $this->language_code_exists( $code, $languages ) ) {
+			return $this->language_error( 'not_found' );
+		}
+
+		$languages = array_filter(
+			$languages,
+			function ( $lang ) use ( $code ) {
+				return $lang['code'] !== $code;
+			}
+		);
+
+		if ( ! $this->store_option( 'multilify_languages', array_values( $languages ) ) ) {
+			return $this->language_error( 'not_saved' );
+		}
+
+		$this->request_rewrite_flush();
+		// Completion figures, sitemaps and routes all depend on the language
+		// list, and a language that comes back must not inherit what it had.
+		$this->forget_cached();
+
+		return true;
+	}
+
+	/**
+	 * Make a language the default one.
+	 *
+	 * The caller checks who may do this. Storing the option asks for the
+	 * rewrite flush, through the hooks set in the constructor.
+	 *
+	 * @since 1.11.0
+	 *
+	 * @param string $code Code of the language.
+	 * @return bool|WP_Error True when the default changed, false when it was the default already, else the reason it was not set.
+	 */
+	public function set_default_language( $code ) {
+		$code      = sanitize_key( $code );
+		$languages = $this->get_languages();
+
+		// Only an existing language may become the default.
+		if ( ! $this->language_code_exists( $code, $languages ) ) {
+			return $this->language_error( 'not_found' );
+		}
+
+		$current = $this->get_default_language();
+
+		// The language that stops being the default gets a prefix now, and
+		// the /de/ section of a German site would go quiet under it.
+		if ( $current !== $code && $this->language_code_exists( $current, $languages ) && '' !== $this->language_code_conflict( $current ) ) {
+			return $this->language_error( 'default_in_use' );
+		}
+
+		// Written even when it is the default already: a site from before 1.10.0
+		// may have none stored, and get_default_language() only assumes one.
+		if ( ! $this->store_option( 'multilify_default_language', $code ) ) {
+			return $this->language_error( 'not_saved' );
+		}
+
+		$this->forget_cached();
+
+		return $current !== $code;
+	}
+
+	/**
+	 * Turn the redirect of first-time visitors to their browser's language on or off.
+	 *
+	 * The caller checks who may do this.
+	 *
+	 * @since 1.11.0
+	 *
+	 * @param bool $on Whether the site root redirects.
+	 * @return bool|WP_Error True when the setting changed, false when it was that way already, else the reason it was not saved.
+	 */
+	public function set_browser_redirect( $on ) {
+		$redirect_on = $on ? '1' : '0';
+		$changed     = ( get_option( 'multilify_browser_redirect', '1' ) !== $redirect_on );
+
+		if ( $changed && ! $this->store_option( 'multilify_browser_redirect', $redirect_on, true ) ) {
+			return $this->language_error( 'not_saved' );
+		}
+
+		$this->forget_cached();
+
+		return $changed;
+	}
+
+	/**
+	 * Keep the languages and translations when the plugin is deleted, or let them go with it.
+	 *
+	 * The caller checks who may do this. Read by uninstall.php alone.
+	 *
+	 * @since 1.11.0
+	 *
+	 * @param bool $on Whether deleting the plugin leaves its data in the database.
+	 * @return bool|WP_Error True when the setting changed, false when it was that way already, else the reason it was not saved.
+	 */
+	public function set_keep_data( $on ) {
+		$keep    = $on ? '1' : '0';
+		$changed = ( get_option( 'multilify_keep_data', '0' ) !== $keep );
+
+		// Not autoloaded: no page of the site reads it. Deleting the plugin acts
+		// on what is stored, so a choice that was not stored is never confirmed.
+		if ( $changed && ! $this->store_option( 'multilify_keep_data', $keep, false ) ) {
+			return $this->language_error( 'not_saved' );
+		}
+
+		return $changed;
+	}
+
+	/**
+	 * The sentence that explains why a language was not saved.
+	 *
+	 * The settings screen and the errors of the services both read it here.
+	 *
+	 * @since 1.11.0
+	 *
+	 * @param string $key Error key.
+	 * @return string Sentence, a general one for a key that is not known.
+	 */
+	public function get_error_message( $key ) {
+		$messages = array(
+			'duplicate_code' => __( 'That language code is already in use. Pick a code no other language uses.', 'multilify' ),
+			'invalid_code'   => __( 'Use 2 to 5 lowercase letters for a language code, such as tr, en or de.', 'multilify' ),
+			'not_found'      => __( 'That language is not in the list.', 'multilify' ),
+			'delete_default' => __( 'Set another language as the default before deleting this one.', 'multilify' ),
+			'reserved_code'  => __( 'WordPress already serves that address, so a language cannot take it. Pick another code.', 'multilify' ),
+			'code_in_use'    => __( 'A post or page already lives at that address. Change its slug first, or pick another code.', 'multilify' ),
+			/* translators: %s: address prefix, such as /de/. */
+			'default_in_use' => sprintf( __( 'The current default would move to %s, but your site already uses that address. Change that address first.', 'multilify' ), '/' . $this->get_default_language() . '/' ),
+			'duplicate_flag' => __( 'Another language already uses that flag. Pick a different one.', 'multilify' ),
+		);
+
+		return isset( $messages[ $key ] ) ? $messages[ $key ] : __( 'That did not go through. Try again.', 'multilify' );
+	}
+
+	/**
+	 * Build the error a language or settings service returns.
+	 *
+	 * @param string $key Error key.
+	 * @return WP_Error The key as its code, with the sentence the settings screen shows for it.
+	 */
+	private function language_error( $key ) {
+		return new WP_Error( $key, $this->get_error_message( $key ) );
+	}
+
+	/**
+	 * Write an option and tell whether the site holds that value now.
+	 *
+	 * WordPress answers false from update_option() for a value stored that way
+	 * already and for a write that failed alike, so what is stored is read back.
+	 *
+	 * @param string    $option   Option name.
+	 * @param mixed     $value    Value to store.
+	 * @param bool|null $autoload Optional. Whether WordPress loads it on every request. Default null, which leaves that to WordPress.
+	 * @return bool Whether the option holds the value.
+	 */
+	private function store_option( $option, $value, $autoload = null ) {
+		update_option( $option, $value, $autoload );
+
+		return get_option( $option ) === $value;
+	}
+
+	/**
+	 * Clean a language's own site title and tagline the way core cleans the site's.
+	 *
+	 * @param array $fields Raw fields of a language.
+	 * @return array The cleaned ones that were given, by record key.
+	 */
+	private function clean_site_identity( $fields ) {
+		$identity = array();
+
+		foreach ( $this->site_identity_keys() as $option => $key ) {
+			if ( isset( $fields[ $key ] ) && is_string( $fields[ $key ] ) ) {
+				$identity[ $key ] = trim( (string) sanitize_option( $option, $fields[ $key ] ) );
+			}
+		}
+
+		return $identity;
+	}
+
+	/**
+	 * List the configured languages for a theme or another plugin.
+	 *
+	 * @since 1.11.0
+	 *
+	 * @return array[] Languages in their order, each with code, name, flag and default (bool).
+	 */
+	public function get_language_list() {
+		$default = $this->get_default_language();
+		$list    = array();
+
+		foreach ( $this->get_languages() as $language ) {
+			$name = isset( $language['name'] ) ? trim( (string) $language['name'] ) : '';
+
+			$list[] = array(
+				'code'    => $language['code'],
+				// Name is optional; the switcher falls back to the code as well.
+				'name'    => '' !== $name ? $name : $language['code'],
+				'flag'    => isset( $language['flag'] ) ? trim( (string) $language['flag'] ) : '',
+				'default' => $language['code'] === $default,
+			);
+		}
+
+		return $list;
 	}
 
 	/**
@@ -1207,6 +1515,7 @@ class Multilify {
 		$languages = $this->get_languages();
 		$default   = $this->get_default_language();
 		$active    = $default;
+		$asked     = $this->language_in_query( 'multilify_tab' );
 
 		// Open on the first language a translator works in, not the original.
 		foreach ( $languages as $language ) {
@@ -1214,6 +1523,11 @@ class Multilify {
 				$active = $language['code'];
 				break;
 			}
+		}
+
+		// Unless the link here named one, as the notice after adding a language does.
+		if ( $asked ) {
+			$active = $asked['code'];
 		}
 
 		include MULTILIFY_INCLUDES_DIR . 'views/translations-box.php';
@@ -1233,6 +1547,10 @@ class Multilify {
 		$title   = get_post_meta( $post->ID, '_multilang_title_' . $lang_code, true );
 		$content = get_post_meta( $post->ID, '_multilang_content_' . $lang_code, true );
 		$slug    = get_post_meta( $post->ID, '_multilang_slug_' . $lang_code, true );
+
+		// An entry without a name yet has no address, and plain permalinks have
+		// no place for a language's: the one built for them answers 404.
+		$address = '' !== $this->entry_slug( $post, $lang_code ) && '' !== (string) get_option( 'permalink_structure' ) ? $this->get_language_url( $lang_code, $post->ID ) : '';
 
 		wp_nonce_field( 'multilify_save_' . $lang_code, 'multilify_nonce_' . $lang_code );
 
@@ -1327,7 +1645,7 @@ class Multilify {
 	}
 
 	/**
-	 * Filter restored translations with the save rule of save_translation_meta().
+	 * Filter restored translations with the save rule of set_translation().
 	 *
 	 * Runs after WordPress copied the revision's meta back. A revision holds
 	 * what the entry held, which was filtered when it was saved; this keeps a
@@ -1464,56 +1782,187 @@ class Multilify {
 				continue;
 			}
 
-			// Save title. sanitize_text_field() is not used: it removed %50 from
-			// "%50 indirim", the way Turkish writes a percentage.
-			if ( isset( $_POST[ 'multilang_title_' . $lang_code ] ) && is_string( $_POST[ 'multilang_title_' . $lang_code ] ) ) {
-				$title = trim( wp_unslash( $_POST[ 'multilang_title_' . $lang_code ] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Filtered on the next line with core's title rule.
-				$title = $this->filter_translation_value( 'title', $title );
+			$fields = array();
 
-				$this->save_translation_field( $post_id, 'title', $lang_code, $title );
-			}
+			foreach ( self::TRANSLATION_FIELDS as $field ) {
+				$name = 'multilang_' . $field . '_' . $lang_code;
 
-			// Save content.
-			if ( isset( $_POST[ 'multilang_content_' . $lang_code ] ) && is_string( $_POST[ 'multilang_content_' . $lang_code ] ) ) {
-				$content = wp_unslash( $_POST[ 'multilang_content_' . $lang_code ] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Filtered on the next line with core's content rule.
-				$content = $this->filter_translation_value( 'content', $content );
-
-				$this->save_translation_field( $post_id, 'content', $lang_code, $content );
-			}
-
-			// Save excerpt.
-			if ( isset( $_POST[ 'multilang_excerpt_' . $lang_code ] ) && is_string( $_POST[ 'multilang_excerpt_' . $lang_code ] ) ) {
-				$excerpt = trim( wp_unslash( $_POST[ 'multilang_excerpt_' . $lang_code ] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Filtered on the next line with core's excerpt rule.
-				$excerpt = $this->filter_translation_value( 'excerpt', $excerpt );
-
-				$this->save_translation_field( $post_id, 'excerpt', $lang_code, $excerpt );
-			}
-
-			// Save slug.
-			if ( isset( $_POST[ 'multilang_slug_' . $lang_code ] ) && is_string( $_POST[ 'multilang_slug_' . $lang_code ] ) ) {
-				$new_slug = sanitize_title( wp_unslash( $_POST[ 'multilang_slug_' . $lang_code ] ) );
-				$old_key  = '_multilang_old_slug_' . $lang_code;
-				$previous = $this->get_translation( $post_id, 'slug', $lang_code );
-
-				if ( '' !== $new_slug ) {
-					$new_slug = $this->unique_translated_slug( $new_slug, $lang_code, $post_id );
-
-					// An old address taken back is the entry's own again.
-					delete_post_meta( $post_id, $old_key, $new_slug );
+				if ( isset( $_POST[ $name ] ) && is_string( $_POST[ $name ] ) ) {
+					$fields[ $field ] = wp_unslash( $_POST[ $name ] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- set_translation() filters it with core's own rule for the field.
 				}
+			}
 
-				// A published translation that moves keeps its old address, which
-				// redirect_old_translated_slug() sends on. A renamed translation's
-				// indexed link answered with a 404, while WordPress redirects a
-				// renamed post the same way.
-				if ( '' !== $previous && $previous !== $new_slug && 'publish' === get_post_status( $post_id ) && ! in_array( $previous, get_post_meta( $post_id, $old_key, false ), true ) ) {
-					add_post_meta( $post_id, $old_key, $previous );
-				}
+			$this->set_translation( $post_id, $lang_code, $fields );
+		}
+	}
 
-				// The meta hooks drop the cached routes of both the old and the new slug.
-				$this->save_translation_field( $post_id, 'slug', $lang_code, $new_slug );
+	/**
+	 * Store an entry's translation into one language.
+	 *
+	 * The editor and every other caller store through here. The text is filtered as core
+	 * filters the entry's own for the current user, so without a user who may
+	 * write unfiltered HTML, on the command line too, markup is filtered. The
+	 * caller checks who may edit the entry.
+	 *
+	 * Nothing is written when any part of the call is refused. A field WordPress
+	 * did not store is another matter: the error is not_saved, and its data names
+	 * the fields under failed and what is stored now under stored.
+	 *
+	 * @since 1.11.0
+	 *
+	 * @param int    $post_id Entry of a translated type.
+	 * @param string $lang    Code of a configured language.
+	 * @param array  $fields  Any of title, content, excerpt and slug, as raw, unslashed strings. A blank one removes that part of the translation.
+	 * @return array|WP_Error What is stored now for each field given, an empty string for a removed one, or the reason nothing was written, or the fields that were not stored.
+	 */
+	public function set_translation( $post_id, $lang, array $fields ) {
+		// The messages below name a caller's mistake and no visitor or editor
+		// sees them, so they are not translated.
+		foreach ( $fields as $field => $value ) {
+			if ( ! in_array( $field, self::TRANSLATION_FIELDS, true ) || ! is_string( $value ) ) {
+				return new WP_Error( 'invalid_field', sprintf( 'A translation holds title, content, excerpt and slug, each a string. Refused: %s.', $field ) );
 			}
 		}
+
+		$post_id = is_numeric( $post_id ) ? (int) $post_id : 0;
+
+		// get_post( 0 ) would read the global post instead.
+		if ( $post_id < 1 || ! get_post( $post_id ) instanceof WP_Post ) {
+			return new WP_Error( 'invalid_post', 'That entry does not exist.' );
+		}
+
+		if ( ! in_array( get_post_type( $post_id ), $this->get_translatable_post_types(), true ) ) {
+			return new WP_Error( 'invalid_post_type', 'Entries of that type are not translated.' );
+		}
+
+		if ( ! $this->language_code_exists( $lang, $this->get_languages() ) ) {
+			return $this->language_error( 'not_found' );
+		}
+
+		$stored  = array();
+		$failed  = array();
+		$written = false;
+
+		// In the class's order, not the caller's, so every caller sets off the meta hooks alike.
+		foreach ( self::TRANSLATION_FIELDS as $field ) {
+			if ( ! isset( $fields[ $field ] ) ) {
+				continue;
+			}
+
+			if ( 'slug' === $field ) {
+				$previous = $this->get_translation( $post_id, 'slug', $lang );
+				$value    = $this->prepare_translated_slug( $post_id, $lang, $fields[ $field ] );
+				$held     = $this->hold_old_translated_slug( $post_id, $lang, $previous, $value );
+
+				// Moved without the hold, the address it left would redirect
+				// nowhere and be anybody's, so the slug stays.
+				if ( false === $held ) {
+					$failed[]         = $field;
+					$stored[ $field ] = $previous;
+
+					continue;
+				}
+			} else {
+				// sanitize_text_field() is not used: it removed %50 from
+				// "%50 indirim", the way Turkish writes a percentage.
+				$value = 'content' === $field ? $fields[ $field ] : trim( $fields[ $field ] );
+				$value = $this->filter_translation_value( $field, $value );
+			}
+
+			// The meta hooks drop the cached routes of both the old and the new slug.
+			$written          = $this->save_translation_field( $post_id, $field, $lang, $value ) || $written;
+			$stored[ $field ] = $this->get_translation( $post_id, $field, $lang );
+
+			// WordPress answers false for a row that is that way already and
+			// for a write that failed alike, so what is stored is compared.
+			if ( ( '' === trim( $value ) ? '' : $value ) !== $stored[ $field ] ) {
+				$failed[] = $field;
+
+				// The slug stayed where it was, so the address held for it is
+				// the entry's own and no old one.
+				if ( 'slug' === $field && $held && $previous === $stored[ $field ] ) {
+					delete_metadata_by_mid( 'post', $held );
+				}
+			} elseif ( 'slug' === $field && '' !== $value ) {
+				// An old address taken back is the entry's own again. Only now:
+				// dropped before the write, it stopped redirecting for a slug
+				// WordPress did not store.
+				delete_post_meta( $post_id, '_multilang_old_slug_' . $lang, $value );
+			}
+		}
+
+		if ( $written ) {
+			/**
+			 * Fires after an entry's translation into one language was written.
+			 *
+			 * Once per call, however many fields it held, and not when every
+			 * field was stored that way already.
+			 *
+			 * @since 1.11.0
+			 *
+			 * @param int    $post_id Entry.
+			 * @param string $lang    Language code.
+			 * @param array  $stored  What is stored now for each field of the call, an empty string for a removed one.
+			 */
+			do_action( 'multilify_translation_saved', $post_id, $lang, $stored );
+		}
+
+		// Said after the action, which a field that was stored has still earned.
+		if ( $failed ) {
+			return new WP_Error(
+				'not_saved',
+				sprintf( 'WordPress did not store: %s.', implode( ', ', $failed ) ),
+				array(
+					'failed' => $failed,
+					'stored' => $stored,
+				)
+			);
+		}
+
+		return $stored;
+	}
+
+	/**
+	 * Clean a translated slug and make it unique.
+	 *
+	 * @param int    $post_id Entry.
+	 * @param string $lang    Language code.
+	 * @param string $slug    Slug as typed.
+	 * @return string Slug to store, empty when the translation gets none.
+	 */
+	private function prepare_translated_slug( $post_id, $lang, $slug ) {
+		$new_slug = sanitize_title( $slug );
+
+		return '' !== $new_slug ? $this->unique_translated_slug( $new_slug, $lang, $post_id ) : '';
+	}
+
+	/**
+	 * Hold the address a translation is about to move away from.
+	 *
+	 * A published translation that moves keeps its old address, which
+	 * redirect_old_translated_slug() sends on. A renamed translation's
+	 * indexed link answered with a 404, while WordPress redirects a
+	 * renamed post the same way.
+	 *
+	 * Held before the new slug is written. Kept only afterwards, the address
+	 * was nobody's for a moment, and an entry saved in that moment took it.
+	 *
+	 * @param int    $post_id  Entry.
+	 * @param string $lang     Language code.
+	 * @param string $previous Slug the translation has.
+	 * @param string $new_slug Slug it is about to get, empty when it gets none.
+	 * @return int|false Row that holds the address, 0 when there is none to hold, false when WordPress did not store it.
+	 */
+	private function hold_old_translated_slug( $post_id, $lang, $previous, $new_slug ) {
+		$old_key = '_multilang_old_slug_' . $lang;
+
+		if ( '' === $previous || $previous === $new_slug || 'publish' !== get_post_status( $post_id ) || in_array( $previous, get_post_meta( $post_id, $old_key, false ), true ) ) {
+			return 0;
+		}
+
+		$held = add_post_meta( $post_id, $old_key, $previous );
+
+		return false === $held ? false : (int) $held;
 	}
 
 	/**
@@ -1645,19 +2094,19 @@ class Multilify {
 	 * it: a backslash in a title or content was lost otherwise.
 	 *
 	 * @param int    $post_id Entry.
-	 * @param string $field   Field name: title, content or slug.
+	 * @param string $field   Field name: title, content, excerpt or slug.
 	 * @param string $lang    Language code.
 	 * @param string $value   Value to store.
+	 * @return bool Whether the database changed.
 	 */
 	private function save_translation_field( $post_id, $field, $lang, $value ) {
 		$key = '_multilang_' . $field . '_' . $lang;
 
 		if ( '' === trim( $value ) ) {
-			delete_post_meta( $post_id, $key );
-			return;
+			return delete_post_meta( $post_id, $key );
 		}
 
-		update_post_meta( $post_id, $key, wp_slash( $value ) );
+		return (bool) update_post_meta( $post_id, $key, wp_slash( $value ) );
 	}
 
 	/**
@@ -1835,7 +2284,8 @@ class Multilify {
 		// missing category, author or date path that merely ended in an old
 		// slug was sent to an unrelated entry. The query vars cannot tell them
 		// apart: a nested page's old address fails to parse just like those.
-		$target = $this->get_language_url( $lang, $post_id );
+		// Compared with the request, so read as this class routes it, without the filter.
+		$target = $this->get_unfiltered_language_url( $lang, $post_id );
 		$path   = array_values( array_filter( explode( '/', (string) wp_parse_url( $target, PHP_URL_PATH ) ) ) );
 		$own    = array_slice( $path, count( array_filter( explode( '/', (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ) ) ) ) );
 
@@ -1896,7 +2346,7 @@ class Multilify {
 	 * blanked the title or the whole page.
 	 *
 	 * @param int    $post_id Entry.
-	 * @param string $field   Field name: title, content or slug.
+	 * @param string $field   Field name: title, content, excerpt or slug.
 	 * @param string $lang    Language code.
 	 * @return string Stored value, or an empty string when there is none.
 	 */
@@ -2469,7 +2919,9 @@ class Multilify {
 			return $redirect_url;
 		}
 
-		$home           = $this->get_language_url( $lang );
+		// Compared with the request: a filtered address that never equals it
+		// would redirect for ever.
+		$home           = $this->get_unfiltered_language_url( $lang );
 		$home_path      = trailingslashit( (string) wp_parse_url( $home, PHP_URL_PATH ) );
 		$requested_path = trailingslashit( (string) wp_parse_url( $requested_url, PHP_URL_PATH ) );
 
@@ -3157,7 +3609,8 @@ class Multilify {
 		$this->own_rules = $wp_rewrite instanceof WP_Rewrite ? array_diff_assoc( $wp_rewrite->extra_rules_top, $others ) : array();
 
 		// These rules are the current list's.
-		$this->rules_outdated = false;
+		$this->rules_outdated   = false;
+		$this->rules_built_from = array( $languages, $default );
 
 		// Add lang query var.
 		add_rewrite_tag( '%lang%', '([^&]+)' );
@@ -3246,19 +3699,19 @@ class Multilify {
 	}
 
 	/**
-	 * Read the languages and the default as the database holds them now.
+	 * Read the languages and the default as a request starting now would.
 	 *
-	 * @return string Both values as they are stored, to tell one moment from another.
+	 * This request's own copies are dropped first, so both come from the
+	 * database, through the same filters as the ones the rules were built from.
+	 *
+	 * @return array The list and the default.
 	 */
-	private function stored_languages() {
-		global $wpdb;
+	private function languages_now() {
+		foreach ( array( 'alloptions', 'notoptions', 'multilify_languages', 'multilify_default_language' ) as $key ) {
+			wp_cache_delete( $key, 'options' );
+		}
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- As in waiting_flush(): the cache holds this request's own copy.
-		$values = $wpdb->get_col(
-			$wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name IN ( %s, %s ) ORDER BY option_name", 'multilify_languages', 'multilify_default_language' )
-		);
-
-		return implode( "\n", $values );
+		return array( $this->get_languages(), $this->get_default_language() );
 	}
 
 	/**
@@ -3314,15 +3767,12 @@ class Multilify {
 
 		// This request read the ask, and the list its rules are built from,
 		// when it started. Another request may have flushed since, or stored
-		// a newer list and asked again: these rules written over that list's
-		// would take its new language's addresses away.
-		//
-		// The list is read before the ask. Read after it, a list another
-		// request stored and flushed between the two reads would be taken
-		// for the one these rules were built from.
-		$languages = $this->stored_languages();
-
-		if ( $this->waiting_flush() !== $asked ) {
+		// a newer list: these rules written over that list's would take its
+		// new language's addresses away. Holding the newest ask is no proof,
+		// since the first request after an update makes its own once its
+		// rules are built. So it flushes only while the list it built from
+		// is the one stored, and leaves the ask to the next request otherwise.
+		if ( $this->waiting_flush() !== $asked || $this->languages_now() !== $this->rules_built_from ) {
 			return;
 		}
 
@@ -3334,7 +3784,7 @@ class Multilify {
 		// A request held up here writes its rules after those of a list
 		// stored in the meantime, whose own flush has come and gone. Nothing
 		// is waiting by then, so it asks again.
-		if ( $this->stored_languages() !== $languages ) {
+		if ( $this->languages_now() !== $this->rules_built_from ) {
 			$this->request_rewrite_flush();
 		}
 	}
@@ -3918,7 +4368,7 @@ class Multilify {
 
 		// The front page lives at the language home, never under its own slug.
 		if ( $post->ID === $this->front_page_id() ) {
-			return $lang === $this->get_default_language() ? $url : $this->get_language_url( $lang );
+			return $lang === $this->get_default_language() ? $url : $this->get_unfiltered_language_url( $lang );
 		}
 
 		return $this->translated_permalink( $post, $lang, $url );
@@ -4169,7 +4619,7 @@ class Multilify {
 	private function with_query_string( $target ) {
 		$query = isset( $_SERVER['QUERY_STRING'] ) ? (string) wp_unslash( $_SERVER['QUERY_STRING'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- wp_safe_redirect() sanitizes the whole address; sanitizing here mangled the query.
 
-		return '' !== $query ? $target . '?' . $query : $target;
+		return '' !== $query ? $this->append_to_url( $target, '?' . $query ) : $target;
 	}
 
 	/**
@@ -4252,19 +4702,11 @@ class Multilify {
 
 		$languages    = $this->get_languages();
 		$current_lang = $this->get_current_language();
-		// Only a single entry has counterparts. Off one, get_the_ID() is
-		// whichever post the loop holds, so the template tag on a blog index
-		// or an archive linked every language to that post.
-		// The first page of a static posts page is a page of its own in every
-		// language, and its switcher sent every language to its home.
-		$on_posts_page   = is_home() && ! is_front_page() && ! is_paged() && get_queried_object_id();
-		$current_post_id = is_singular() || $on_posts_page ? get_queried_object_id() : null;
-		// An archive has an address in every language, so each link leads to
-		// the same archive rather than to the language's home.
-		$on_archive = $this->is_language_archive();
+		$on_page      = null !== $this->served_entry_id();
+		$on_archive   = $this->is_language_archive();
 		// On a search or a 404 the active link goes to the language home,
 		// which is not this page, so it is marked current in the set only.
-		$links_this_page = is_singular() || $on_posts_page || $on_archive || ( is_front_page() && ! is_paged() );
+		$links_this_page = $on_page || $on_archive || ( is_front_page() && ! is_paged() );
 
 		// The script that remembers the choice is needed only where there is
 		// a switcher to choose from. In the body, WordPress prints it in the footer.
@@ -4296,7 +4738,7 @@ class Multilify {
 				$show_label = $show_name || '' === $lang_flag;
 
 				// Build URL for this language; the default language has no prefix.
-				$url = $on_archive ? $this->archive_language_url( $lang_code ) : $this->get_language_url( $lang_code, $current_post_id );
+				$url = $this->get_served_language_url( $lang_code );
 				?>
 				<li>
 					<a href="<?php echo esc_url( $url ); ?>"
@@ -4394,7 +4836,8 @@ class Multilify {
 		 * Filter whether browser language detection may redirect this request.
 		 *
 		 * @param bool $enabled Whether detection is active. Default: the setting on
-		 *                      the Languages screen, which is on unless turned off.
+		 *                      the Languages screen, which a new site starts with off
+		 *                      and a site from before 1.11.0 with on.
 		 */
 		if ( ! apply_filters( 'multilify_enable_browser_detection', '0' !== get_option( 'multilify_browser_redirect', '1' ) ) || ! $this->is_redirectable_request() ) {
 			return;
@@ -4456,7 +4899,26 @@ class Multilify {
 
 		// The query string travels along, as in WordPress' own canonical
 		// redirect: /?utm_source=x arrived at /de/ without its campaign.
-		wp_safe_redirect( $this->with_query_string( $this->get_language_url( $target ) ), 302 );
+		// wp_safe_redirect() sends a visitor to the dashboard when a filter names
+		// a host WordPress does not allow, and one that names the root itself
+		// would send them in circles. Both go to the plugin's own address.
+		$home = $this->get_unfiltered_language_url( $target );
+		$url  = wp_validate_redirect( $this->get_language_url( $target ), $home );
+		$to   = wp_parse_url( $url );
+		$root = wp_parse_url( home_url( '/' ) );
+
+		// The root is the root with a query string behind it too, as a path
+		// alone and under the other scheme. An address without a path of its
+		// own is read from this request, which is the root's.
+		if ( is_array( $to ) && isset( $root['host'], $root['path'] ) ) {
+			$path = isset( $to['path'] ) ? $to['path'] : ( isset( $to['host'] ) ? '/' : $root['path'] );
+
+			if ( ( ! isset( $to['host'] ) || 0 === strcasecmp( $to['host'], $root['host'] ) ) && untrailingslashit( $path ) === untrailingslashit( $root['path'] ) ) {
+				$url = $home;
+			}
+		}
+
+		wp_safe_redirect( $this->with_query_string( $url ), 302 );
 		exit;
 	}
 
@@ -4682,8 +5144,10 @@ class Multilify {
 			return;
 		}
 
+		// Compared with the request: a filtered address that never equals it
+		// would redirect for ever.
 		$lang      = $this->get_current_language();
-		$canonical = $this->get_language_url( $lang, $post->ID );
+		$canonical = $this->get_unfiltered_language_url( $lang, $post->ID );
 
 		// An entry the default language left alone keeps WordPress' own
 		// address, and WordPress' own canonical redirect.
@@ -4925,6 +5389,44 @@ class Multilify {
 	}
 
 	/**
+	 * The entry being viewed that has a counterpart in every language.
+	 *
+	 * Only a single entry has counterparts. Off one, get_the_ID() is
+	 * whichever post the loop holds, so the template tag on a blog index
+	 * or an archive linked every language to that post.
+	 * The first page of a static posts page is a page of its own in every
+	 * language, and its switcher sent every language to its home.
+	 *
+	 * @return int|null Entry ID, or null on any other page.
+	 */
+	private function served_entry_id() {
+		$on_posts_page = is_home() && ! is_front_page() && ! is_paged() && get_queried_object_id();
+
+		return is_singular() || $on_posts_page ? get_queried_object_id() : null;
+	}
+
+	/**
+	 * Build the address of the page being served in a given language.
+	 *
+	 * The switcher links these. Needs the main query, so call it from the wp
+	 * action on; before that it is the language home.
+	 *
+	 * @since 1.11.0
+	 *
+	 * @param string $lang_code Language to build the address for.
+	 * @return string Absolute URL, the language home for a page without a counterpart.
+	 */
+	public function get_served_language_url( $lang_code ) {
+		// An archive has an address in every language, so each link leads to
+		// the same archive rather than to the language's home.
+		if ( $this->is_language_archive() ) {
+			return $this->archive_language_url( $lang_code );
+		}
+
+		return $this->get_language_url( $lang_code, $this->served_entry_id() );
+	}
+
+	/**
 	 * Build the front-end URL of the current entry in a given language.
 	 *
 	 * Used by both the switcher and the hreflang tags so the two can never
@@ -4935,6 +5437,52 @@ class Multilify {
 	 * @return string Absolute URL.
 	 */
 	public function get_language_url( $lang_code, $post_id = null ) {
+		$post = $post_id ? get_post( $post_id ) : null;
+		$own  = $this->get_unfiltered_language_url( $lang_code, $post_id );
+
+		/**
+		 * Filters the address of an entry, or of the home, in a language.
+		 *
+		 * Changes where one language points to another: the language switcher,
+		 * the alternates, the sitemaps, the redirect of a first visitor and the
+		 * canonical address of a view without a translation. An entry's own
+		 * permalink, and its canonical address where it is translated, stay the
+		 * plugin's, and a request is still matched, and an old or untranslated
+		 * name redirected, by them, so an address returned here has to answer
+		 * by itself. An archive's address in another language is not built
+		 * here: multilify_archive_path changes its path.
+		 *
+		 * @since 1.11.0
+		 *
+		 * @param string $url       Address.
+		 * @param string $lang_code Language code.
+		 * @param int    $post_id   Entry, or 0 for the language home. A page set as
+		 *                          the front page is also asked for by its own ID.
+		 */
+		$url = apply_filters( 'multilify_language_url', $own, $lang_code, $post instanceof WP_Post ? $post->ID : 0 );
+
+		// A callback that returns nothing, or something that is no address,
+		// printed an empty link and sent a first visitor to an empty page. So
+		// did one of a scheme WordPress does not allow, which esc_url() empties.
+		if ( $url === $own || ! is_string( $url ) || '' === trim( $url ) || '' === esc_url_raw( $url ) ) {
+			return $own;
+		}
+
+		return $url;
+	}
+
+	/**
+	 * Build the same address without the multilify_language_url filter.
+	 *
+	 * For code that compares it with the request or takes its path apart.
+	 *
+	 * @since 1.11.0
+	 *
+	 * @param string   $lang_code Language to build the URL for.
+	 * @param int|null $post_id   Post to link to, or null for the language home.
+	 * @return string Absolute URL.
+	 */
+	public function get_unfiltered_language_url( $lang_code, $post_id = null ) {
 		$is_default = ( $lang_code === $this->get_default_language() );
 		$home       = $is_default ? home_url( '/' ) : $this->prefixed_url( $lang_code );
 
@@ -4959,6 +5507,55 @@ class Multilify {
 		// The default language builds on WordPress' own permalink, which
 		// filter_permalink() would rewrite into the language being viewed.
 		return $this->translated_permalink( $post, $lang_code, $is_default ? $this->core_permalink( $post ) : '' );
+	}
+
+	/**
+	 * Add a page number or a query string to an address.
+	 *
+	 * A filtered address may lack the closing slash, or carry a query or a
+	 * fragment of its own: /de/#start with ?utm_source=x behind it had no query
+	 * at all, because everything after the # is the fragment.
+	 *
+	 * @since 1.11.0
+	 *
+	 * @param string $url  Address.
+	 * @param string $tail Path, query or fragment to add.
+	 * @return string Address with the path first, then both queries, then the tail's fragment or else its own.
+	 */
+	public function append_to_url( $url, $tail ) {
+		if ( '' === $tail ) {
+			return $url;
+		}
+
+		// A tail that opens with & goes on with a query, whether the address has one or not.
+		if ( '&' === $tail[0] ) {
+			$tail = '?' . substr( $tail, 1 );
+		}
+
+		list( $path, $query, $fragment )                = $this->split_address( $url );
+		list( $tail_path, $tail_query, $tail_fragment ) = $this->split_address( $tail );
+
+		if ( '' !== $tail_path ) {
+			$path = untrailingslashit( $path ) . '/' . ltrim( $tail_path, '/' );
+		}
+
+		$query = implode( '&', array_filter( array( $query, $tail_query ), 'strlen' ) );
+
+		return $path . ( '' !== $query ? '?' . $query : '' ) . ( '' !== $tail_fragment ? $tail_fragment : $fragment );
+	}
+
+	/**
+	 * Take an address, or a tail of one, apart.
+	 *
+	 * @param string $address Address or tail.
+	 * @return string[] Its path, its query without the ? and its fragment with the #, each empty when it has none.
+	 */
+	private function split_address( $address ) {
+		$hash  = strcspn( $address, '#' );
+		$front = substr( $address, 0, $hash );
+		$mark  = strcspn( $front, '?' );
+
+		return array( substr( $front, 0, $mark ), (string) substr( $front, $mark + 1 ), (string) substr( $address, $hash ) );
 	}
 
 	/**
@@ -5088,7 +5685,7 @@ class Multilify {
 		// WordPress appended the part or comment page being viewed to the
 		// entry's address. Dropping it pointed /de/entry/2/ at the first part.
 		if ( is_string( $address ) && 0 === strpos( $canonical_url, $address ) ) {
-			return $default_url . substr( $canonical_url, strlen( $address ) );
+			return $this->append_to_url( $default_url, substr( $canonical_url, strlen( $address ) ) );
 		}
 
 		return $default_url;

@@ -2,8 +2,8 @@
 /**
  * Plugin Name: Multilify
  * Plugin URI: https://multilify.com
- * Description: A powerful multilingual content management system for WordPress. Supports unlimited languages with custom slugs, SEO optimization, and performance caching.
- * Version: 1.10.2
+ * Description: Translate posts and pages inside the original post, with a title, slug and content for each language and an address of its own for each translation.
+ * Version: 1.11.0
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * Author: Kadir Erman
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Define plugin constants.
-define( 'MULTILIFY_VERSION', '1.10.2' );
+define( 'MULTILIFY_VERSION', '1.11.0' );
 define( 'MULTILIFY_PLUGIN_FILE', __FILE__ );
 define( 'MULTILIFY_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MULTILIFY_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -35,6 +35,18 @@ define( 'MULTILIFY_ASSETS_URL', MULTILIFY_PLUGIN_URL . 'assets/' );
 require_once MULTILIFY_INCLUDES_DIR . 'class-multilify.php';
 require_once MULTILIFY_INCLUDES_DIR . 'class-multilify-integrations.php';
 require_once MULTILIFY_INCLUDES_DIR . 'class-multilify-woocommerce.php';
+require_once MULTILIFY_INCLUDES_DIR . 'functions.php';
+require_once MULTILIFY_INCLUDES_DIR . 'class-multilify-abilities.php';
+
+if ( defined( 'WP_CLI' ) && WP_CLI ) {
+	require_once MULTILIFY_INCLUDES_DIR . 'class-multilify-cli.php';
+	require_once MULTILIFY_INCLUDES_DIR . 'class-multilify-cli-language.php';
+	require_once MULTILIFY_INCLUDES_DIR . 'class-multilify-cli-translation.php';
+
+	WP_CLI::add_command( 'multilify', 'Multilify_CLI' );
+	WP_CLI::add_command( 'multilify language', 'Multilify_CLI_Language' );
+	WP_CLI::add_command( 'multilify translation', 'Multilify_CLI_Translation' );
+}
 
 /**
  * Initialize the plugin.

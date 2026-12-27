@@ -2,10 +2,10 @@
 # This file is distributed under the GPL v2 or later.
 msgid ""
 msgstr ""
-"Project-Id-Version: Multilify 1.8.2\n"
+"Project-Id-Version: Multilify 1.11.0\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/multilify\n"
-"POT-Creation-Date: 2026-12-04T00:00:00+00:00\n"
-"PO-Revision-Date: 2026-12-04 00:00\n"
+"POT-Creation-Date: 2026-12-27T00:00:00+00:00\n"
+"PO-Revision-Date: 2026-12-27 00:00\n"
 "Last-Translator: Kadir Erman <kadirermantr@gmail.com>\n"
 "Language-Team: Turkish <https://translate.wordpress.org/projects/wp-plugins/"
 "multilify/>\n"
@@ -16,7 +16,8 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 
 #. Plugin Name of the plugin
-#: multilify.php
+#: multilify.php includes/class-multilify.php:451
+#: includes/class-multilify.php:4819
 msgid "Multilify"
 msgstr "Multilify"
 
@@ -28,13 +29,11 @@ msgstr "https://multilify.com"
 #. Description of the plugin
 #: multilify.php
 msgid ""
-"A powerful multilingual content management system for WordPress. Supports "
-"unlimited languages with custom slugs, SEO optimization, and performance "
-"caching."
+"Translate posts and pages inside the original post, with a title, slug and "
+"content for each language and an address of its own for each translation."
 msgstr ""
-"WordPress için güçlü, çok dilli bir içerik yönetim sistemi. Sınırsız dil, "
-"her dil için özel adres son eki, SEO iyileştirmesi ve başarım için "
-"önbellekleme sunar."
+"Yazıları ve sayfaları asıl yazının içinde çevirin: her dil için başlık, "
+"adres son eki ve içerik, her çeviri için de kendi adresi."
 
 #. Author of the plugin
 #: multilify.php
@@ -46,84 +45,304 @@ msgstr "Kadir Erman"
 msgid "https://kadirerman.com"
 msgstr "https://kadirerman.com"
 
-#: multilify.php:191
-msgid "Settings"
-msgstr "Ayarlar"
+#: includes/class-multilify-abilities.php:62 includes/class-multilify.php:1363
+#: includes/views/translations-box.php:19
+msgid "Translations"
+msgstr "Çeviriler"
 
-#: includes/class-multilify.php:352
+#: includes/class-multilify-abilities.php:63
+msgid ""
+"Read and write the translations of posts and pages, and see which languages "
+"the site has."
+msgstr ""
+"Yazıların ve sayfaların çevirilerini okuyun, yazın ve sitede hangi dillerin "
+"bulunduğunu görün."
+
+#: includes/class-multilify-abilities.php:76
+msgid "Language code, such as de."
+msgstr "Dil kodu, örneğin de."
+
+#: includes/class-multilify-abilities.php:82
+msgid "ID of the post, page or other translated entry."
+msgstr "Yazının, sayfanın ya da çevrilen başka bir kaydın ID'si."
+
+#: includes/class-multilify-abilities.php:86
+msgid ""
+"Code of one of the site's languages, as multilify/list-languages returns it."
+msgstr ""
+"Sitenin dillerinden birinin kodu, multilify/list-languages'ın döndürdüğü "
+"haliyle."
+
+#: includes/class-multilify-abilities.php:93
+msgid "List Languages"
+msgstr "Dilleri Listele"
+
+#: includes/class-multilify-abilities.php:94
+msgid ""
+"Lists the languages this site is published in, with the code the other "
+"translation abilities ask for, and marks the default one, which posts and "
+"pages are written in. Use it first, before reading or writing a translation."
+msgstr ""
+"Bu sitenin yayınlandığı dilleri, diğer çeviri yeteneklerinin istediği kodla "
+"birlikte listeler ve yazılarla sayfaların yazıldığı varsayılan dili "
+"işaretler. Bir çeviriyi okumadan ya da yazmadan önce ilk olarak bunu "
+"kullanın."
+
+#: includes/class-multilify-abilities.php:100
+msgid "Name of the language, as visitors see it."
+msgstr "Dilin ziyaretçilere görünen adı."
+
+#: includes/class-multilify-abilities.php:104
+msgid "Flag or short text shown beside the name, empty when there is none."
+msgstr "Adın yanında gösterilen bayrak ya da kısa metin, yoksa boş."
+
+#: includes/class-multilify-abilities.php:108
+#: includes/class-multilify-abilities.php:185
+msgid "Whether this is the default language."
+msgstr "Bunun varsayılan dil olup olmadığı."
+
+#: includes/class-multilify-abilities.php:112
+msgid "Address of the home page in this language."
+msgstr "Giriş sayfasının bu dildeki adresi."
+
+#: includes/class-multilify-abilities.php:123
+msgid "Get Translation"
+msgstr "Çeviriyi Getir"
+
+#: includes/class-multilify-abilities.php:124
+msgid ""
+"Returns the stored translation of one post or page into one language: title, "
+"slug, content and excerpt as they were saved, and its address. An empty "
+"field has no translation. Use it to check what exists before writing with "
+"multilify/set-translation."
+msgstr ""
+"Bir yazının ya da sayfanın tek bir dildeki kayıtlı çevirisini döndürür: "
+"kaydedildiği haliyle başlık, adres son eki, içerik ve özet ile çevirinin "
+"adresi. Boş bir alanın çevirisi yoktur. multilify/set-translation ile "
+"yazmadan önce nelerin bulunduğunu görmek için kullanın."
+
+#: includes/class-multilify-abilities.php:142
+msgid "Set Translation"
+msgstr "Çeviriyi Kaydet"
+
+#: includes/class-multilify-abilities.php:143
+msgid ""
+"Stores the translation of one post or page into one language. Give any of "
+"title, slug, content and excerpt: each one given replaces what is stored, an "
+"empty one removes it, and one left out stays as it is. The original is not "
+"changed. It does not translate, so send text that is already in that "
+"language. Returns what is stored, which can differ from what was sent: a "
+"slug in use gets a number, and markup the user may not write is removed."
+msgstr ""
+"Bir yazının ya da sayfanın tek bir dildeki çevirisini kaydeder. Başlık, "
+"adres son eki, içerik ve özetten istediklerinizi verin: verilen her alan "
+"kayıtlı olanın yerine geçer, boş verilen onu siler, verilmeyen olduğu gibi "
+"kalır. Asıl metin değişmez. Çeviri yapmaz, bu yüzden zaten o dilde olan "
+"metni gönderin. Kayıtlı olanı döndürür ve bu, gönderilenden farklı olabilir: "
+"kullanımdaki bir adres son ekine sayı eklenir, kullanıcının yazma yetkisi "
+"olmayan HTML ise çıkarılır."
+
+#: includes/class-multilify-abilities.php:150
+msgid "Translated title."
+msgstr "Çevrilmiş başlık."
+
+#: includes/class-multilify-abilities.php:154
+msgid ""
+"Last part of the translated address. Without one the original's slug is used."
+msgstr ""
+"Çevrilmiş adresin son kısmı. Verilmezse asıl metnin adres son eki kullanılır."
+
+#: includes/class-multilify-abilities.php:158
+msgid ""
+"Translated content as HTML. Keep the block comments of the original, so the "
+"blocks stay editable."
+msgstr ""
+"HTML olarak çevrilmiş içerik. Blokların düzenlenebilir kalması için asıl "
+"metnin blok yorumlarını koruyun."
+
+#: includes/class-multilify-abilities.php:162
+msgid "Translated excerpt."
+msgstr "Çevrilmiş özet."
+
+#: includes/class-multilify-abilities.php:178
+msgid "Get Translation Status"
+msgstr "Çeviri Durumunu Getir"
+
+#: includes/class-multilify-abilities.php:179
+msgid ""
+"Counts, for each language of this site, how many published posts and pages "
+"are translated and how many there are in all. Use it to see how much is left "
+"to translate. The default language is usually near zero, because the "
+"originals are written in it."
+msgstr ""
+"Bu sitenin her dili için, yayınlanmış yazı ve sayfalardan kaçının "
+"çevrildiğini ve toplam kaç tane olduğunu sayar. Çevrilecek ne kadar iş "
+"kaldığını görmek için kullanın. Varsayılan dil genellikle sıfıra yakındır, "
+"çünkü asıl metinler o dilde yazılır."
+
+#: includes/class-multilify-abilities.php:189
+msgid "Published entries with a title or content in this language."
+msgstr "Bu dilde başlığı ya da içeriği olan yayınlanmış kayıtlar."
+
+#: includes/class-multilify-abilities.php:193
+msgid "Published entries that can be translated."
+msgstr "Çevrilebilen yayınlanmış kayıtlar."
+
+#: includes/class-multilify-abilities.php:275
+msgid "The site's languages, in the order visitors see them."
+msgstr "Sitenin dilleri, ziyaretçilerin gördüğü sırayla."
+
+#: includes/class-multilify-abilities.php:298
+msgid "Stored title, empty when there is none."
+msgstr "Kayıtlı başlık, yoksa boş."
+
+#: includes/class-multilify-abilities.php:302
+msgid "Stored slug, empty when the original's is used."
+msgstr "Kayıtlı adres son eki, asıl metninki kullanılıyorsa boş."
+
+#: includes/class-multilify-abilities.php:306
+msgid ""
+"Stored content as HTML with its block comments, empty when there is none."
+msgstr "Blok yorumlarıyla birlikte HTML olarak kayıtlı içerik, yoksa boş."
+
+#: includes/class-multilify-abilities.php:310
+msgid "Stored excerpt, empty when there is none."
+msgstr "Kayıtlı özet, yoksa boş."
+
+#: includes/class-multilify-abilities.php:314
+msgid "Address of the entry in this language."
+msgstr "Kaydın bu dildeki adresi."
+
+#: includes/class-multilify-abilities.php:318
+msgid ""
+"Whether the entry counts as translated: it has a title or content in this "
+"language. A slug or an excerpt alone is not enough."
+msgstr ""
+"Kaydın çevrilmiş sayılıp sayılmadığı: bu dilde başlığı ya da içeriği vardır. "
+"Yalnızca adres son eki ya da özet yetmez."
+
+#: includes/class-multilify.php:450
 msgid "Multilify - Language Management"
 msgstr "Multilify - Dil Yönetimi"
 
 #. translators: %s: language name.
-#: includes/class-multilify.php:398
+#: includes/class-multilify.php:496
 #, php-format
 msgid "Delete %s?"
 msgstr "%s silinsin mi?"
 
-#: includes/class-multilify.php:399
+#: includes/class-multilify.php:497
 msgid "Copied"
 msgstr "Kopyalandı"
 
-#: includes/class-multilify.php:400
+#: includes/class-multilify.php:498
 msgid "Press Ctrl+C to copy"
 msgstr "Kopyalamak için Ctrl+C'ye basın"
 
 #. translators: %d: number of languages the search matches.
-#: includes/class-multilify.php:403
+#: includes/class-multilify.php:501
 #, php-format
 msgid "Matching languages: %d"
 msgstr "Eşleşen diller: %d"
 
-#: includes/class-multilify.php:978 includes/views/translations-box.php:19
-msgid "Translations"
-msgstr "Çeviriler"
+#: includes/class-multilify.php:1042
+msgid ""
+"That language code is already in use. Pick a code no other language uses."
+msgstr ""
+"Bu dil kodu zaten kullanılıyor. Başka bir dilin kullanmadığı bir kod seçin."
 
-#: includes/class-multilify.php:1012 includes/views/admin-page.php:31
-#: includes/views/admin-page.php:46 includes/views/parts/add-dialog.php:48
+#: includes/class-multilify.php:1043
+msgid "Use 2 to 5 lowercase letters for a language code, such as tr, en or de."
+msgstr "Dil kodu için tr, en veya de gibi 2 ila 5 küçük harf kullanın."
+
+#: includes/class-multilify.php:1044
+msgid "That language is not in the list."
+msgstr "Bu dil listede yok."
+
+#: includes/class-multilify.php:1045
+msgid "Set another language as the default before deleting this one."
+msgstr "Bunu silmeden önce başka bir dili varsayılan yapın."
+
+#: includes/class-multilify.php:1046
+msgid ""
+"WordPress already serves that address, so a language cannot take it. Pick "
+"another code."
+msgstr ""
+"WordPress bu adresi zaten kullanıyor, bir dil onu devralamaz. Başka bir kod "
+"seçin."
+
+#: includes/class-multilify.php:1047
+msgid ""
+"A post or page already lives at that address. Change its slug first, or pick "
+"another code."
+msgstr ""
+"Bu adreste zaten bir yazı ya da sayfa var. Önce onun adres son ekini "
+"değiştirin ya da başka bir kod seçin."
+
+#. translators: %s: address prefix, such as /de/.
+#: includes/class-multilify.php:1049
+#, php-format
+msgid ""
+"The current default would move to %s, but your site already uses that "
+"address. Change that address first."
+msgstr ""
+"Şimdiki varsayılan dil %s adresine taşınacaktı, ancak siteniz bu adresi "
+"zaten kullanıyor. Önce o adresi değiştirin."
+
+#: includes/class-multilify.php:1050
+msgid "Another language already uses that flag. Pick a different one."
+msgstr "Bu bayrağı başka bir dil kullanıyor. Farklı bir bayrak seçin."
+
+#: includes/class-multilify.php:1053
+msgid "That did not go through. Try again."
+msgstr "İşlem tamamlanmadı. Tekrar deneyin."
+
+#: includes/class-multilify.php:1397 includes/views/admin-page.php:33
+#: includes/views/admin-page.php:48 includes/views/parts/add-dialog.php:48
 msgid "Languages"
 msgstr "Diller"
 
 #. translators: %s: language name.
-#: includes/class-multilify.php:1059
+#: includes/class-multilify.php:1444
 #, php-format
 msgid "%s: translated"
 msgstr "%s: çevrildi"
 
 #. translators: %s: language name.
-#: includes/class-multilify.php:1062
+#: includes/class-multilify.php:1447
 #, php-format
 msgid "%s: not translated"
 msgstr "%s: çevrilmedi"
 
 #. translators: %s: Language name, e.g. Deutsch.
-#: includes/class-multilify.php:3277
+#: includes/class-multilify.php:3850
 #, php-format
 msgid "Name in %s"
 msgstr "%s dilinde ad"
 
 #. translators: %s: Language name, e.g. Deutsch.
-#: includes/class-multilify.php:3282
+#: includes/class-multilify.php:3855
 #, php-format
 msgid "Description in %s"
 msgstr "%s dilinde açıklama"
 
 #. translators: %s: Protected post title.
-#: includes/class-multilify.php:3481
+#: includes/class-multilify.php:4065
 #, php-format
 msgid "Protected: %s"
 msgstr "Korumalı: %s"
 
 #. translators: %s: Private post title.
-#: includes/class-multilify.php:3489
+#: includes/class-multilify.php:4073
 #, php-format
 msgid "Private: %s"
 msgstr "Özel: %s"
 
-#: includes/class-multilify.php:3954
+#: includes/class-multilify.php:4531
 msgid "Language switcher"
 msgstr "Dil seçici"
 
-#: includes/class-multilify.php:4188
+#: includes/class-multilify.php:4785
 msgid ""
 "When a visitor picks a language from the language switcher, Multilify sets a "
 "cookie named multilify_language for one year. It holds only the code of the "
@@ -133,15 +352,15 @@ msgstr ""
 "multilify_language adlı bir çerez bırakır. Çerez yalnızca seçilen dilin "
 "kodunu, örneğin de değerini tutar. Multilify hiçbir yere veri göndermez."
 
-#: includes/class-multilify.php:4201
+#: includes/class-multilify.php:4798
 msgid "Language addresses"
 msgstr "Dil adresleri"
 
-#: includes/class-multilify.php:4219
+#: includes/class-multilify.php:4816
 msgid "Language addresses are available"
 msgstr "Dil adresleri kullanılabilir"
 
-#: includes/class-multilify.php:4225
+#: includes/class-multilify.php:4822
 msgid ""
 "Each language has its own address prefix, such as /de/, which your permalink "
 "settings support."
@@ -149,29 +368,29 @@ msgstr ""
 "Her dilin /de/ gibi kendi adres öneki vardır ve kalıcı bağlantı ayarlarınız "
 "bunu destekler."
 
-#: includes/class-multilify.php:4234
+#: includes/class-multilify.php:4831
 msgid "Language addresses need pretty permalinks"
 msgstr "Dil adresleri için güzel kalıcı bağlantılar gerekir"
 
-#: includes/class-multilify.php:4237
+#: includes/class-multilify.php:4834
 msgid ""
 "Your site uses plain permalinks, which have no place for a language prefix "
 "such as /de/. Visitors only ever see the default language until you choose "
 "another permalink structure."
 msgstr ""
-"Siteniz, /de/ gibi bir dil önekine yer olmayan sade kalıcı bağlantılar "
+"Siteniz, /de/ gibi bir dil önekine yer olmayan düz kalıcı bağlantılar "
 "kullanıyor. Başka bir kalıcı bağlantı yapısı seçene kadar ziyaretçiler "
 "yalnızca varsayılan dili görür."
 
-#: includes/class-multilify.php:4241
+#: includes/class-multilify.php:4838
 msgid "Choose a permalink structure"
 msgstr "Kalıcı bağlantı yapısı seçin"
 
-#: includes/views/admin-page.php:32 includes/views/parts/add-dialog.php:40
+#: includes/views/admin-page.php:34 includes/views/parts/add-dialog.php:40
 msgid "Add a language"
 msgstr "Dil ekle"
 
-#: includes/views/admin-page.php:37
+#: includes/views/admin-page.php:39
 msgid ""
 "Every language you add gets its own URL prefix and its own set of "
 "translation fields on each post and page."
@@ -179,80 +398,96 @@ msgstr ""
 "Eklediğiniz her dil kendi URL önekini ve her yazı ile sayfada kendi çeviri "
 "alanlarını alır."
 
-#: includes/views/admin-page.php:52
+#: includes/views/admin-page.php:54
 msgid "How translating works"
 msgstr "Çeviri nasıl çalışır?"
 
-#: includes/views/admin-page.php:62
+#: includes/views/admin-page.php:64
 msgid "No languages yet. Add one to start translating."
 msgstr "Henüz dil yok. Çeviriye başlamak için bir dil ekleyin."
 
-#: includes/views/admin-page.php:67 includes/views/parts/add-dialog.php:62
+#: includes/views/admin-page.php:69 includes/views/parts/add-dialog.php:62
 msgid "Language"
 msgstr "Dil"
 
-#: includes/views/admin-page.php:68
+#: includes/views/admin-page.php:70
 msgid "Address"
 msgstr "Adres"
 
-#: includes/views/admin-page.php:69
+#: includes/views/admin-page.php:71
 msgid "Translated"
 msgstr "Çevrildi"
 
-#: includes/views/admin-page.php:70
+#: includes/views/admin-page.php:72
 msgid "Actions"
 msgstr "İşlemler"
 
-#: includes/views/admin-page.php:89
+#: includes/views/admin-page.php:91
 msgid "Default"
 msgstr "Varsayılan"
 
-#: includes/views/admin-page.php:96 includes/views/translations-box.php:39
+#. translators: %s: link to the settings screen, labeled Settings > General.
+#: includes/views/admin-page.php:99
+#, php-format
+msgid ""
+"The date, the comment form and the theme's own words stay in the site's "
+"language until WordPress has this language's files. To install them, choose "
+"it once as Site Language in %s."
+msgstr ""
+"Tarih, yorum formu ve temanın kendi metinleri, WordPress'te bu dilin "
+"dosyaları bulunana kadar sitenin dilinde kalır. Dosyaları kurmak için bu "
+"dili %s ekranında bir kez Site Dili olarak seçin."
+
+#: includes/views/admin-page.php:100
+msgid "Settings > General"
+msgstr "Ayarlar > Genel"
+
+#: includes/views/admin-page.php:109 includes/views/translations-box.php:39
 msgid "Original"
 msgstr "Asıl metin"
 
 #. translators: 1: translated entry count, 2: total entry count.
-#: includes/views/admin-page.php:104
+#: includes/views/admin-page.php:117
 #, php-format
 msgid "%1$s of %2$s entry translated"
 msgid_plural "%1$s of %2$s entries translated"
 msgstr[0] "%2$s kayıttan %1$s tanesi çevrildi"
 
 #. translators: %s: language name.
-#: includes/views/admin-page.php:117 includes/views/parts/edit-form.php:33
+#: includes/views/admin-page.php:130 includes/views/parts/edit-form.php:33
 #, php-format
 msgid "Edit %s"
 msgstr "%s dilini düzenle"
 
-#: includes/views/admin-page.php:118
+#: includes/views/admin-page.php:131
 msgid "Edit"
 msgstr "Düzenle"
 
-#: includes/views/admin-page.php:138 includes/views/parts/guide.php:32
+#: includes/views/admin-page.php:151 includes/views/parts/guide.php:32
 msgid "Show the language switcher"
 msgstr "Dil seçiciyi gösterin"
 
-#: includes/views/admin-page.php:139 includes/views/parts/guide.php:33
+#: includes/views/admin-page.php:152 includes/views/parts/guide.php:33
 msgid "Drop the shortcode into any post, page or block:"
 msgstr "Kısa kodu herhangi bir yazıya, sayfaya ya da bloğa ekleyin:"
 
 #. translators: %s: the snippet the button copies.
-#: includes/views/admin-page.php:143 includes/views/parts/guide.php:37
+#: includes/views/admin-page.php:156 includes/views/parts/guide.php:37
 #: includes/views/parts/guide.php:46
 #, php-format
 msgid "Copy %s"
 msgstr "%s ögesini kopyala"
 
-#: includes/views/admin-page.php:144 includes/views/parts/guide.php:38
+#: includes/views/admin-page.php:157 includes/views/parts/guide.php:38
 #: includes/views/parts/guide.php:47
 msgid "Copy"
 msgstr "Kopyala"
 
-#: includes/views/admin-page.php:150 includes/views/parts/guide.php:63
+#: includes/views/admin-page.php:163 includes/views/parts/guide.php:63
 msgid "Search engines"
 msgstr "Arama motorları"
 
-#: includes/views/admin-page.php:151 includes/views/parts/guide.php:64
+#: includes/views/admin-page.php:164 includes/views/parts/guide.php:64
 msgid ""
 "Multilify adds hreflang tags to each entry and to the homepage so search "
 "engines know which languages an entry exists in, and sets the page language "
@@ -261,14 +496,6 @@ msgstr ""
 "Multilify her kayda ve giriş sayfasına hreflang etiketleri ekler, böylece "
 "arama motorları kaydın hangi dillerde bulunduğunu bilir. Sayfa dilini de "
 "ayarladığı için ekran okuyucular metni doğru telaffuz eder."
-
-#: includes/views/translations-box.php:41
-msgid "translated"
-msgstr "çevrildi"
-
-#: includes/views/translations-box.php:43
-msgid "Not translated"
-msgstr "Çevrilmedi"
 
 #: includes/views/meta-box.php:22
 msgid ""
@@ -338,25 +565,35 @@ msgstr ""
 "Adres için özel son ek. Boş bırakılırsa ana içeriğin adres son eki "
 "kullanılır."
 
-#: includes/views/meta-box.php:86
+#: includes/views/meta-box.php:89
+msgid "(opens in a new tab)"
+msgstr "(yeni sekmede açılır)"
+
+#. translators: %s: address of the entry in this language.
+#: includes/views/meta-box.php:95
+#, php-format
+msgid "Address: %s"
+msgstr "Adres: %s"
+
+#: includes/views/meta-box.php:103
 msgid "Content"
 msgstr "İçerik"
 
 #. translators: %s: language name.
-#: includes/views/meta-box.php:90
+#: includes/views/meta-box.php:107
 #, php-format
 msgid "Content in %s"
 msgstr "%s içeriği"
 
-#: includes/views/meta-box.php:141
+#: includes/views/meta-box.php:158
 msgid "Excerpt"
 msgstr "Özet"
 
-#: includes/views/meta-box.php:152
+#: includes/views/meta-box.php:169
 msgid "Replaces the entry's own excerpt when filled in."
 msgstr "Doldurulduğunda kaydın kendi özetinin yerine geçer."
 
-#: includes/views/meta-box.php:154
+#: includes/views/meta-box.php:171
 msgid ""
 "Shown in lists, feeds and link previews. If left empty, it is made from this "
 "language's content."
@@ -364,92 +601,45 @@ msgstr ""
 "Listelerde, beslemelerde ve bağlantı önizlemelerinde gösterilir. Boş "
 "bırakılırsa bu dilin içeriğinden oluşturulur."
 
-#: includes/views/parts/edit-form.php:35 includes/views/parts/edit-form.php:87
-#: includes/views/parts/row-menu.php:25 includes/views/parts/add-dialog.php:41
+#: includes/views/parts/add-dialog.php:41
 #: includes/views/parts/add-dialog.php:122
+#: includes/views/parts/edit-form.php:35 includes/views/parts/edit-form.php:87
+#: includes/views/parts/row-menu.php:25
 msgid "Cancel"
 msgstr "Vazgeç"
 
-#: includes/views/parts/edit-form.php:44 includes/views/parts/add-dialog.php:85
+#: includes/views/parts/add-dialog.php:64
+msgid "Search languages"
+msgstr "Dil arayın"
+
+#: includes/views/parts/add-dialog.php:85 includes/views/parts/edit-form.php:44
 msgid "Language code"
 msgstr "Dil kodu"
 
-#: includes/views/parts/edit-form.php:50
-msgid "The code cannot be changed: your translations are stored under it."
-msgstr "Kod değiştirilemez, çevirileriniz bu kodun altında saklanır."
+#. translators: %s: address of the language's home page, such as example.com/it/.
+#: includes/views/parts/add-dialog.php:92
+#, php-format
+msgid "Two to five lowercase letters, used in the address: %s"
+msgstr "İki ila beş küçük harf, adreste kullanılır: %s"
 
-#: includes/views/parts/edit-form.php:53 includes/views/parts/add-dialog.php:99
+#: includes/views/parts/add-dialog.php:99 includes/views/parts/edit-form.php:53
 msgid "Language name"
 msgstr "Dil adı"
 
-#: includes/views/parts/edit-form.php:60 includes/views/parts/flag-grid.php:16
 #: includes/views/parts/add-dialog.php:103
+#: includes/views/parts/edit-form.php:60 includes/views/parts/flag-grid.php:16
 msgid "Flag"
 msgstr "Bayrak"
 
-#: includes/views/parts/edit-form.php:69
 #: includes/views/parts/add-dialog.php:107
+#: includes/views/parts/edit-form.php:69
 msgid "Pick a flag, or type any emoji. Screen readers skip it."
 msgstr ""
 "Bir bayrak seçin ya da herhangi bir emoji yazın. Ekran okuyucular bunu atlar."
 
-#: includes/views/parts/edit-form.php:89
-msgid "Save language"
-msgstr "Dili kaydet"
-
-#. translators: %s: language name.
-#: includes/views/parts/row-menu.php:17
-#, php-format
-msgid "More actions for %s"
-msgstr "%s için diğer işlemler"
-
-#. translators: %s: language name.
-#: includes/views/parts/row-menu.php:23
-#, php-format
-msgid "Make %s the default language?"
-msgstr "%s varsayılan dil yapılsın mı?"
-
-#: includes/views/parts/row-menu.php:24
-msgid ""
-"Make a language the default only if your posts and pages are written in it. "
-"It is served without a prefix, the current default moves under its own "
-"prefix, and search engines drop the pages they know under the old addresses."
-msgstr ""
-"Bir dili yalnızca yazılarınız ve sayfalarınız o dilde yazılmışsa varsayılan "
-"yapın. Varsayılan dil önek olmadan sunulur, şu anki varsayılan dil kendi "
-"önekinin altına taşınır ve arama motorları eski adreslerle bildikleri "
-"sayfaları bırakır."
-
-#: includes/views/parts/row-menu.php:26 includes/views/parts/row-menu.php:30
-msgid "Make default"
-msgstr "Varsayılan yap"
-
-#: includes/views/parts/row-menu.php:36
-msgid "Delete"
-msgstr "Sil"
-
-#: includes/views/parts/settings.php:19
-msgid "First visit"
-msgstr "İlk ziyaret"
-
-#: includes/views/parts/settings.php:26
-msgid "Send first-time visitors at the site root to their browser's language"
-msgstr ""
-"Site kökündeki ilk kez gelen ziyaretçileri tarayıcılarının diline yönlendir"
-
-#: includes/views/parts/settings.php:29
-msgid ""
-"When this is off, everyone at the site root sees the default language and "
-"picks another from the switcher, as Google recommends, and page caches may "
-"store the site root again."
-msgstr ""
-"Bu kapalıyken site kökündeki herkes varsayılan dili görür ve Google'ın "
-"önerdiği gibi dil seçiciden başka bir dil seçer; sayfa önbellekleri de site "
-"kökünü yeniden saklayabilir."
-
-#: includes/views/parts/settings.php:30
-msgid "Save"
-msgstr "Kaydet"
+#: includes/views/parts/add-dialog.php:123
+msgid "Add language"
+msgstr "Dili ekle"
 
 #: includes/views/parts/confirm-dialog.php:20
 msgid "Delete this language?"
@@ -460,7 +650,7 @@ msgid ""
 "Its translations stay in the database, so adding the same code again brings "
 "them back."
 msgstr ""
-"Çevirileri veritabanında kalır, aynı kodu tekrar eklerseniz geri gelir."
+"Çevirileri veri tabanında kalır, aynı kodu tekrar eklerseniz geri gelir."
 
 #: includes/views/parts/confirm-dialog.php:27
 msgid "Keep language"
@@ -469,6 +659,20 @@ msgstr "Dili koru"
 #: includes/views/parts/confirm-dialog.php:30
 msgid "Delete language"
 msgstr "Dili sil"
+
+#: includes/views/parts/edit-form.php:50
+msgid "The code cannot be changed: your translations are stored under it."
+msgstr "Kod değiştirilemez, çevirileriniz bu kodun altında saklanır."
+
+#: includes/views/parts/edit-form.php:89
+msgid "Save language"
+msgstr "Dili kaydet"
+
+#. translators: %s: language name.
+#: includes/views/parts/flag-grid.php:26
+#, php-format
+msgid "Used by %s"
+msgstr "%s kullanıyor"
 
 #: includes/views/parts/guide.php:16
 msgid "Translate a post or page"
@@ -479,8 +683,8 @@ msgid ""
 "Open any post or page. Each language gets its own panel where you can set a "
 "title, the content, and the slug that language uses in the URL."
 msgstr ""
-"Herhangi bir yazıyı ya da sayfayı açın. Her dil kendi panosunu alır; "
-"başlığı, içeriği ve o dilin adreste kullandığı adres son ekini buradan "
+"Herhangi bir yazıyı ya da sayfayı açın. Her dil kendi panosunu alır. "
+"Başlığı, içeriği ve o dilin adreste kullandığı adres son ekini buradan "
 "girersiniz."
 
 #: includes/views/parts/guide.php:18
@@ -515,89 +719,102 @@ msgstr "Yalnızca bayrakları göstermek için %s ekleyin."
 
 #: includes/views/parts/guide.php:65
 msgid ""
-"Visitors who open the homepage are sent to the language their browser asks "
-"for. Once someone picks a language from the switcher, that choice is "
-"remembered. Logged-in users and search engines are never redirected."
+"With the first visit setting on, visitors who open the homepage are sent to "
+"the language their browser asks for. Once someone picks a language from the "
+"switcher, that choice is remembered. Logged-in users and search engines are "
+"never redirected."
 msgstr ""
-"Giriş sayfasını açan ziyaretçiler tarayıcılarının istediği dile "
-"yönlendirilir. Dil seçiciden bir dil seçildiğinde bu tercih hatırlanır. "
-"Oturum açmış kullanıcılar ve arama motorları asla yönlendirilmez."
+"İlk ziyaret ayarı açıkken giriş sayfasını açan ziyaretçiler tarayıcılarının "
+"istediği dile yönlendirilir. Dil seçiciden bir dil seçildiğinde bu tercih "
+"hatırlanır. Oturum açmış kullanıcılar ve arama motorları asla yönlendirilmez."
 
-#: includes/views/parts/notices.php:17
+#. translators: 1: language name, 2: address of the language's home, such as example.com/de/.
+#: includes/views/parts/notices.php:35
+#, php-format
+msgid ""
+"%1$s was added, at %2$s. Your pages are unchanged: they show the original "
+"there until you translate them."
+msgstr ""
+"%1$s eklendi, adresi %2$s. Sayfalarınız değişmedi: siz çevirene kadar o "
+"adreste asıl metni gösterirler."
+
+#: includes/views/parts/notices.php:41
+msgid "Translate a page"
+msgstr "Bir sayfayı çevirin"
+
+#: includes/views/parts/notices.php:51
 msgid "Changes saved."
 msgstr "Değişiklikler kaydedildi."
 
-#: includes/views/parts/notices.php:25
-msgid ""
-"That language code is already in use. Pick a code no other language uses."
-msgstr ""
-"Bu dil kodu zaten kullanılıyor. Başka bir dilin kullanmadığı bir kod seçin."
-
-#: includes/views/parts/notices.php:26
-msgid "Use 2 to 5 lowercase letters for a language code, such as tr, en or de."
-msgstr "Dil kodu için 2 ila 5 küçük harf kullanın; tr, en veya de gibi."
-
-#: includes/views/parts/notices.php:27
-msgid "That language is no longer in the list. Reload the page and try again."
-msgstr "Bu dil artık listede yok. Sayfayı yenileyip tekrar deneyin."
-
-#: includes/views/parts/notices.php:28
-msgid "Set another language as the default before deleting this one."
-msgstr "Bunu silmeden önce başka bir dili varsayılan yapın."
-
-#: includes/views/parts/notices.php:29
-msgid ""
-"WordPress already serves that address, so a language cannot take it. Pick "
-"another code."
-msgstr ""
-"WordPress bu adresi zaten kullanıyor, bir dil onu devralamaz. Başka bir kod "
-"seçin."
-
-#: includes/views/parts/notices.php:30
-msgid ""
-"A post or page already lives at that address. Change its slug first, or pick "
-"another code."
-msgstr ""
-"Bu adreste zaten bir yazı ya da sayfa var. Önce onun adres son ekini "
-"değiştirin ya da başka bir kod seçin."
-
-#. translators: %s: address prefix, such as /de/.
-#: includes/views/parts/notices.php:32
+#. translators: %s: language name.
+#: includes/views/parts/row-menu.php:17
 #, php-format
-msgid ""
-"The current default would move to %s, but your site already uses that "
-"address. Change that address first."
-msgstr ""
-"Şimdiki varsayılan dil %s adresine taşınacaktı, ancak siteniz bu adresi "
-"zaten kullanıyor. Önce o adresi değiştirin."
-
-#: includes/views/parts/notices.php:31
-msgid "Another language already uses that flag. Pick a different one."
-msgstr "Bu bayrağı başka bir dil kullanıyor. Farklı bir bayrak seçin."
-
-#: includes/views/parts/notices.php:35
-msgid "That did not go through. Try again."
-msgstr "İşlem tamamlanmadı. Tekrar deneyin."
+msgid "More actions for %s"
+msgstr "%s için diğer işlemler"
 
 #. translators: %s: language name.
-#: includes/views/parts/flag-grid.php:26
+#: includes/views/parts/row-menu.php:23
 #, php-format
-msgid "Used by %s"
-msgstr "%s kullanıyor"
+msgid "Make %s the default language?"
+msgstr "%s varsayılan dil yapılsın mı?"
 
-#: includes/views/parts/add-dialog.php:64
-msgid "Search languages"
-msgstr "Dil arayın"
+#: includes/views/parts/row-menu.php:24
+msgid ""
+"Make a language the default only if your posts and pages are written in it. "
+"It is served without a prefix, the current default moves under its own "
+"prefix, and search engines drop the pages they know under the old addresses."
+msgstr ""
+"Bir dili yalnızca yazılarınız ve sayfalarınız o dilde yazılmışsa varsayılan "
+"yapın. Varsayılan dil önek olmadan sunulur, şu anki varsayılan dil kendi "
+"önekinin altına taşınır ve arama motorları eski adreslerle bildikleri "
+"sayfaları bırakır."
 
-#. translators: %s: address of the language's home page, such as example.com/it/.
-#: includes/views/parts/add-dialog.php:92
-#, php-format
-msgid "Two to five lowercase letters, used in the address: %s"
-msgstr "İki ila beş küçük harf, adreste kullanılır: %s"
+#: includes/views/parts/row-menu.php:26 includes/views/parts/row-menu.php:30
+msgid "Make default"
+msgstr "Varsayılan yap"
 
-#: includes/views/parts/add-dialog.php:123
-msgid "Add language"
-msgstr "Dili ekle"
+#: includes/views/parts/row-menu.php:36
+msgid "Delete"
+msgstr "Sil"
+
+#: includes/views/parts/settings.php:20
+msgid "First visit"
+msgstr "İlk ziyaret"
+
+#: includes/views/parts/settings.php:27
+msgid "Send first-time visitors at the site root to their browser's language"
+msgstr ""
+"Site kökündeki ilk kez gelen ziyaretçileri tarayıcılarının diline yönlendir"
+
+#: includes/views/parts/settings.php:30
+msgid ""
+"When this is off, everyone at the site root sees the default language and "
+"picks another from the switcher, as Google recommends, and page caches may "
+"store the site root again."
+msgstr ""
+"Bu kapalıyken site kökündeki herkes varsayılan dili görür ve Google'ın "
+"önerdiği gibi dil seçiciden başka bir dil seçer. Sayfa önbellekleri de site "
+"kökünü yeniden saklayabilir."
+
+#: includes/views/parts/settings.php:31 includes/views/parts/settings.php:47
+msgid "Save"
+msgstr "Kaydet"
+
+#: includes/views/parts/settings.php:36
+msgid "If you delete the plugin"
+msgstr "Eklentiyi silerseniz"
+
+#: includes/views/parts/settings.php:43
+msgid "Keep the languages and translations in the database"
+msgstr "Dilleri ve çevirileri veri tabanında tut"
+
+#: includes/views/parts/settings.php:46
+msgid ""
+"Deleting Multilify removes them with it. With this on they stay, and "
+"installing the plugin again brings them back."
+msgstr ""
+"Multilify silinirse bunlar da silinir. Bu açıkken kalırlar ve eklentiyi "
+"yeniden kurduğunuzda geri gelirler."
 
 #: includes/views/parts/site-fields.php:17
 msgid "Site title"
@@ -617,12 +834,24 @@ msgstr "İsteğe bağlı. Sitenin kendi değerini göstermek için boş bırakı
 msgid "Optional. Leave blank to show the site's own."
 msgstr "İsteğe bağlı. Sitenin kendi değerini göstermek için boş bırakın."
 
+#: includes/views/translations-box.php:41
+msgid "translated"
+msgstr "çevrildi"
+
+#: includes/views/translations-box.php:43
+msgid "Not translated"
+msgstr "Çevrilmedi"
+
+#: multilify.php:242
+msgid "Settings"
+msgstr "Ayarlar"
+
 #: assets/js/multilify-block.js:21
 msgid "Language Switcher"
 msgstr "Dil Seçici"
 
 #. block.json: title
-#: assets/js/multilify-block.js:21 blocks/language-switcher/block.json
+#: blocks/language-switcher/block.json
 msgctxt "block title"
 msgid "Language Switcher"
 msgstr "Dil Seçici"
@@ -632,7 +861,7 @@ msgid "Links to the current page in every language of the site."
 msgstr "Geçerli sayfaya sitenin her dilinde bağlantı verir."
 
 #. block.json: description
-#: assets/js/multilify-block.js:22 blocks/language-switcher/block.json
+#: blocks/language-switcher/block.json
 msgctxt "block description"
 msgid "Links to the current page in every language of the site."
 msgstr "Geçerli sayfaya sitenin her dilinde bağlantı verir."
@@ -642,7 +871,7 @@ msgid "language"
 msgstr "dil"
 
 #. block.json: keyword
-#: assets/js/multilify-block.js:26 blocks/language-switcher/block.json
+#: blocks/language-switcher/block.json
 msgctxt "block keyword"
 msgid "language"
 msgstr "dil"
@@ -652,7 +881,7 @@ msgid "translate"
 msgstr "çevir"
 
 #. block.json: keyword
-#: assets/js/multilify-block.js:27 blocks/language-switcher/block.json
+#: blocks/language-switcher/block.json
 msgctxt "block keyword"
 msgid "translate"
 msgstr "çevir"
@@ -662,7 +891,7 @@ msgid "switcher"
 msgstr "seçici"
 
 #. block.json: keyword
-#: assets/js/multilify-block.js:28 blocks/language-switcher/block.json
+#: blocks/language-switcher/block.json
 msgctxt "block keyword"
 msgid "switcher"
 msgstr "seçici"

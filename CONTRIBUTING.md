@@ -32,7 +32,7 @@ Enhancement suggestions are tracked as GitHub issues. When creating an enhanceme
 
 1. **Fork the repository** and create your branch from `main`
 2. **Make your changes** following our coding standards
-3. **Test your changes** thoroughly
+3. **Test your changes**, starting with [the tests](#run-the-tests)
 4. **Update documentation** if needed
 5. **Commit your changes** with clear commit messages
 6. **Push to your fork** and submit a pull request
@@ -48,7 +48,7 @@ cd multilify
 git checkout -b feature/your-feature-name
 
 # Make your changes
-# Test thoroughly
+# Run the tests
 
 # Commit your changes
 git add .
@@ -80,32 +80,21 @@ We follow the [WordPress Coding Standards](https://developer.wordpress.org/codin
 - **Documentation**: Add PHPDoc comments to all functions and classes
 - **Security**: Always sanitize input and escape output
 
-### Example Code
+## Run the Tests
 
-```php
-/**
- * Get translated content for a specific language.
- *
- * @param int    $post_id  The post ID.
- * @param string $lang     The language code.
- * @return string The translated content.
- */
-function multilify_get_translated_content( $post_id, $lang ) {
-    if ( ! $post_id || ! $lang ) {
-        return '';
-    }
-
-    $content = get_post_meta( $post_id, '_multilang_content_' . $lang, true );
-    return wp_kses_post( $content );
-}
+```bash
+bash tests/ci-setup.sh <dir>                          # builds a throwaway WordPress in <dir>
+bash tests/run.sh <path-to-a-throwaway-wordpress>     # runs every test against it
 ```
 
-## Testing
+The tests change options and content, so never point them at a site you want to keep.
+
+## Testing by Hand
 
 Before submitting a pull request:
 
 1. **Test on multiple WordPress versions** (5.8+)
-2. **Test on multiple PHP versions** (7.4, 8.0, 8.1, 8.2)
+2. **Test on multiple PHP versions** (7.4, 8.0, 8.2, 8.4)
 3. **Test with different themes** (at least default WordPress themes)
 4. **Test with common plugins** (especially page builders)
 5. **Check for PHP errors and warnings**
@@ -183,26 +172,31 @@ When adding new files, follow this structure:
 
 ```
 multilify/
+├── .wordpress-org/
 ├── assets/
 │   ├── css/
 │   └── js/
+├── blocks/
 ├── includes/
 │   ├── class-*.php
 │   └── views/
 ├── languages/
+├── tests/
 ├── CONTRIBUTING.md
 ├── LICENSE
 ├── README.md
+├── multilify.php
 ├── readme.txt
-└── multilify.php
+└── uninstall.php
 ```
+
+`.wordpress-org/` holds what the plugin's page in the WordPress.org directory shows: the banner, the icon, the four screenshots that `readme.txt` captions under `== Screenshots ==`, and the blueprint its Live Preview starts from. On a release they are copied to the `assets` folder of the plugin's SVN repository. `.github/social-preview.png` is the card GitHub shows when the repository is shared, uploaded by hand in the repository's settings. Neither folder ships in the plugin's zip, and `tests/` does not either (`.distignore`).
 
 ## Questions?
 
 If you have questions about contributing:
 
-- Open a [GitHub Discussion](https://github.com/kadirerman/multilify/discussions)
-- Check existing [Issues](https://github.com/kadirerman/multilify/issues)
+- Search the [Issues](https://github.com/kadirermantr/multilify/issues), or open a new one
 - Review the [README.md](README.md)
 
 ## License
@@ -229,4 +223,4 @@ We are committed to providing a welcoming and inspiring community for all.
 - Publishing others' private information
 - Any conduct that could be considered inappropriate
 
-Thank you for contributing to Multilify! 🎉
+Thank you for contributing to Multilify!

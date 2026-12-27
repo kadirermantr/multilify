@@ -1,0 +1,30 @@
+{
+	"$schema": "https://playground.wordpress.net/blueprint-schema.json",
+	"landingPage": "/wp-admin/post.php?post=1&action=edit",
+	"preferredVersions": {
+		"php": "8.3",
+		"wp": "latest"
+	},
+	"login": true,
+	"steps": [
+		{
+			"step": "installPlugin",
+			"pluginData": {
+				"resource": "wordpress.org/plugins",
+				"slug": "multilify"
+			},
+			"options": {
+				"activate": true
+			}
+		},
+		{
+			"step": "writeFile",
+			"path": "/tmp/multilify-demo.json",
+			"data": "{\"default\":\"en\",\"languages\":[{\"code\":\"en\",\"name\":\"English\",\"flag\":\"🇬🇧\"},{\"code\":\"es\",\"name\":\"Español\",\"flag\":\"🇪🇸\"},{\"code\":\"de\",\"name\":\"Deutsch\",\"flag\":\"🇩🇪\"},{\"code\":\"tr\",\"name\":\"Türkçe\",\"flag\":\"🇹🇷\"}],\"post\":{\"post_title\":\"The harbor in October\",\"post_name\":\"the-harbor-in-october\",\"post_content\":\"<!-- wp:paragraph -->\\n<p>The boats are back in by five now, and the cafés along the front have their heaters out again. It is the best month to walk here. The crowds have gone and the light holds until the last ferry.</p>\\n<!-- /wp:paragraph -->\\n\\n<!-- wp:shortcode -->\\n[multilify_switcher]\\n<!-- /wp:shortcode -->\"},\"meta\":{\"_multilang_title_de\":\"Der Hafen im Oktober\",\"_multilang_slug_de\":\"der-hafen-im-oktober\",\"_multilang_content_de\":\"<p>Die Boote sind jetzt um fünf zurück, und die Cafés an der Promenade haben ihre Heizstrahler wieder draußen. Es ist der beste Monat für einen Spaziergang. Die Menschenmengen sind weg und das Licht hält bis zur letzten Fähre.</p>\\n<p>[multilify_switcher]</p>\",\"_multilang_title_tr\":\"Ekimde liman\",\"_multilang_slug_tr\":\"ekimde-liman\",\"_multilang_content_tr\":\"<p>Tekneler artık beşte dönüyor, sahildeki kafeler ısıtıcılarını yine çıkardı. Burada yürümek için en iyi ay. Kalabalık gitti ve ışık son vapura kadar duruyor.</p>\\n<p>[multilify_switcher]</p>\"}}"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php\nrequire_once '/wordpress/wp-load.php';\n\n$demo = json_decode( file_get_contents( '/tmp/multilify-demo.json' ), true );\n\nupdate_option( 'permalink_structure', '/%postname%/' );\nupdate_option( 'multilify_default_language', $demo['default'] );\nupdate_option( 'multilify_languages', $demo['languages'] );\n\nwp_delete_post( 1, true );\n$post_id = wp_insert_post( array( 'import_id' => 1, 'post_author' => 1, 'post_status' => 'publish' ) + $demo['post'], true );\n\nif ( 1 !== $post_id ) {\n\tthrow new Exception( 'The demo post was not created.' );\n}\n\nforeach ( $demo['meta'] as $key => $value ) {\n\tupdate_post_meta( $post_id, $key, $value );\n}\n\nupdate_user_meta(\n\t1,\n\t$GLOBALS['wpdb']->get_blog_prefix() . 'persisted_preferences',\n\tarray(\n\t\t'core/edit-post' => array(\n\t\t\t'metaBoxesMainIsOpen'     => true,\n\t\t\t'metaBoxesMainOpenHeight' => 420,\n\t\t\t'welcomeGuide'            => false,\n\t\t),\n\t\t'_modified'      => gmdate( 'c' ),\n\t)\n);\n\n// The plugin rebuilds its rewrite rules on the next request when this is set.\nupdate_option( 'multilify_flush_rewrite_rules', 1, true );\n"
+		}
+	]
+}
