@@ -869,7 +869,7 @@ foreach ( $pairs as $index => $pair ) {
 $got = run( 'page', array( 'uri' => '/tr/', 'entry' => $entry, 'filter' => 'host' ) );
 check( 'bridge: the home of a language keeps the plugin\'s address', $home . '/tr/' === $got['bridge'], $got['bridge'] );
 $got = run( 'page', array( 'uri' => '/tr/', 'entry' => $entry, 'filter' => 'host', 'front' => $state['page'] ) );
-check( 'bridge: a front page nobody translated points at the filtered default home', 'https://en.example.com/0/' === $got['bridge'], $got['bridge'] );
+check( 'bridge: a front page nobody translated points at the filtered default home, as the entry it is', 'https://en.example.com/' . $state['page'] . '/' === $got['bridge'], $got['bridge'] );
 run( 'translate', array( 'user' => $admin, 'calls' => array( array( $state['page'], 'tr', array( 'title' => 'Ana sayfa' ) ) ) ) );
 $got = run( 'page', array( 'uri' => '/tr/', 'entry' => $entry, 'filter' => 'host', 'front' => $state['page'] ) );
 check( 'bridge: a translated front page keeps the plugin\'s address', $home . '/tr/' === $got['bridge'], $got['bridge'] );

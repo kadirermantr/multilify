@@ -5420,7 +5420,8 @@ class Multilify {
 		 *
 		 * @param string $url       Address.
 		 * @param string $lang_code Language code.
-		 * @param int    $post_id   Entry, or 0 for the language home.
+		 * @param int    $post_id   Entry, or 0 for the language home. A page set as
+		 *                          the front page comes with its own ID.
 		 */
 		$url = apply_filters( 'multilify_language_url', $own, $lang_code, $post instanceof WP_Post ? $post->ID : 0 );
 
