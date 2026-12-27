@@ -374,6 +374,23 @@ function step_translate( $args ) {
 		}
 	}
 
+	// Another entry's save, landing the moment the first call's slug is written.
+	$meanwhile = null;
+
+	if ( isset( $args['meanwhile'] ) ) {
+		add_action(
+			'updated_post_meta',
+			function ( $meta_id, $post_id, $key ) use ( $args, &$meanwhile ) {
+				if ( null === $meanwhile && (int) $args['calls'][0][0] === (int) $post_id && '_multilang_slug_' . $args['calls'][0][1] === $key ) {
+					$meanwhile = false;
+					$meanwhile = multilify_set_translation( $args['meanwhile'][0], $args['meanwhile'][1], $args['meanwhile'][2] );
+				}
+			},
+			10,
+			3
+		);
+	}
+
 	foreach ( $args['calls'] as $call ) {
 		$fired  = array();
 		$before = translation_rows( $call[0] );
@@ -385,6 +402,10 @@ function step_translate( $args ) {
 			'before' => $before,
 			'after'  => translation_rows( $call[0] ),
 		);
+	}
+
+	if ( isset( $args['meanwhile'] ) ) {
+		$got[0]['meanwhile'] = is_wp_error( $meanwhile ) ? $meanwhile->get_error_code() : $meanwhile;
 	}
 
 	return $got;
@@ -801,6 +822,15 @@ check( 'so the old address still redirects', '/tr/rihtim/' === substr( (string) 
 list( $back, $again ) = run( 'translate', array( 'user' => $admin, 'calls' => array( array( $entry, 'tr', array( 'slug' => 'liman-yazisi' ) ), array( $entry, 'tr', array( 'slug' => 'rihtim' ) ) ) ) );
 check( 'an old address taken back is the entry\'s own again, and the one it left is kept', array( 'slug' => 'liman-yazisi' ) === $back['result'] && array( 'rihtim' ) === values( $back['after'], '_multilang_old_slug_tr' ), $back );
 check( 'and so the other way round', array( 'slug' => 'rihtim' ) === $again['result'] && array( 'liman-yazisi' ) === values( $again['after'], '_multilang_old_slug_tr' ), $again );
+
+// The address a translation leaves is held before its slug moves. Another entry, saved in that moment, asks for it. The second call puts the slug back.
+$calls = array( array( $entry, 'tr', array( 'slug' => 'iskele' ) ), array( $entry, 'tr', array( 'slug' => 'rihtim' ) ) );
+
+list( $moved, $again ) = run( 'translate', array( 'user' => $admin, 'meanwhile' => array( $state['other'], 'tr', array( 'slug' => 'rihtim' ) ), 'calls' => $calls ) );
+
+check( 'an entry saved the moment a slug moves does not get the address it left', array( 'slug' => 'rihtim-2' ) === $moved['meanwhile'], $moved );
+check( 'which stays the old address of the entry that left it', array( 'slug' => 'iskele' ) === $moved['result'] && array( 'liman-yazisi', 'rihtim' ) === values( $moved['after'], '_multilang_old_slug_tr' ), $moved );
+check( 'and is that entry\'s own again when it moves back', array( 'slug' => 'rihtim' ) === $again['result'] && array( 'liman-yazisi', 'iskele' ) === values( $again['after'], '_multilang_old_slug_tr' ), $again );
 
 // 4. The editor's form goes through the gate, each language behind its own nonce.
 $box = array( 'multilang_title_de' => $raw['title'], 'multilang_content_de' => $raw['content'], 'multilang_excerpt_de' => $raw['excerpt'], 'multilang_slug_de' => $raw['slug'], 'multilang_title_tr' => 'Unsigned' );

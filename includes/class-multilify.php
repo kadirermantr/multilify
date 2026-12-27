@@ -1852,6 +1852,7 @@ class Multilify {
 			if ( 'slug' === $field ) {
 				$previous = $this->get_translation( $post_id, 'slug', $lang );
 				$value    = $this->prepare_translated_slug( $post_id, $lang, $fields[ $field ] );
+				$held     = $this->hold_old_translated_slug( $post_id, $lang, $previous, $value );
 			} else {
 				// sanitize_text_field() is not used: it removed %50 from
 				// "%50 indirim", the way Turkish writes a percentage.
@@ -1867,10 +1868,17 @@ class Multilify {
 			// for a write that failed alike, so what is stored is compared.
 			if ( ( '' === trim( $value ) ? '' : $value ) !== $stored[ $field ] ) {
 				$failed[] = $field;
-			} elseif ( 'slug' === $field ) {
-				// Only now. Changed before the write, the old addresses moved for a
-				// slug WordPress did not store, and one of them stopped redirecting.
-				$this->keep_old_translated_slug( $post_id, $lang, $previous, $value );
+
+				// The slug stayed where it was, so the address held for it is
+				// the entry's own and no old one.
+				if ( 'slug' === $field && $held && $previous === $stored[ $field ] ) {
+					delete_metadata_by_mid( 'post', $held );
+				}
+			} elseif ( 'slug' === $field && '' !== $value ) {
+				// An old address taken back is the entry's own again. Only now:
+				// dropped before the write, it stopped redirecting for a slug
+				// WordPress did not store.
+				delete_post_meta( $post_id, '_multilang_old_slug_' . $lang, $value );
 			}
 		}
 
@@ -1920,28 +1928,30 @@ class Multilify {
 	}
 
 	/**
-	 * Keep the address a translation moved away from, once its new slug is stored.
+	 * Hold the address a translation is about to move away from.
+	 *
+	 * A published translation that moves keeps its old address, which
+	 * redirect_old_translated_slug() sends on. A renamed translation's
+	 * indexed link answered with a 404, while WordPress redirects a
+	 * renamed post the same way.
+	 *
+	 * Held before the new slug is written. Kept only afterwards, the address
+	 * was nobody's for a moment, and an entry saved in that moment took it.
 	 *
 	 * @param int    $post_id  Entry.
 	 * @param string $lang     Language code.
-	 * @param string $previous Slug the translation had.
-	 * @param string $new_slug Slug it has now, empty when it has none.
+	 * @param string $previous Slug the translation has.
+	 * @param string $new_slug Slug it is about to get, empty when it gets none.
+	 * @return int Row that holds the address, 0 when none was added.
 	 */
-	private function keep_old_translated_slug( $post_id, $lang, $previous, $new_slug ) {
+	private function hold_old_translated_slug( $post_id, $lang, $previous, $new_slug ) {
 		$old_key = '_multilang_old_slug_' . $lang;
 
-		if ( '' !== $new_slug ) {
-			// An old address taken back is the entry's own again.
-			delete_post_meta( $post_id, $old_key, $new_slug );
+		if ( '' === $previous || $previous === $new_slug || 'publish' !== get_post_status( $post_id ) || in_array( $previous, get_post_meta( $post_id, $old_key, false ), true ) ) {
+			return 0;
 		}
 
-		// A published translation that moves keeps its old address, which
-		// redirect_old_translated_slug() sends on. A renamed translation's
-		// indexed link answered with a 404, while WordPress redirects a
-		// renamed post the same way.
-		if ( '' !== $previous && $previous !== $new_slug && 'publish' === get_post_status( $post_id ) && ! in_array( $previous, get_post_meta( $post_id, $old_key, false ), true ) ) {
-			add_post_meta( $post_id, $old_key, $previous );
-		}
+		return (int) add_post_meta( $post_id, $old_key, $previous );
 	}
 
 	/**
